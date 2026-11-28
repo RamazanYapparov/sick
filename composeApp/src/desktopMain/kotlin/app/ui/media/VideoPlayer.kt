@@ -1,13 +1,11 @@
 package app.ui.media
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,11 +18,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
 import app.ui.theme.Palette
 import androidx.compose.ui.graphics.asComposeImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -41,6 +41,8 @@ import uk.co.caprica.vlcj.player.embedded.videosurface.callback.BufferFormatCall
 import uk.co.caprica.vlcj.player.embedded.videosurface.callback.RenderCallbackAdapter
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 private val logger = KotlinLogging.logger {}
 
@@ -55,9 +57,9 @@ private fun formatMillis(ms: Double): String {
  * One decoded video frame, handed from libVLC's video output thread to the
  * composable's thread.
  *
- * [pixels] is freshly allocated for every frame and is never written again
- * once the frame is published, so the composable thread can install it into
- * the Skia [Bitmap] it draws without racing the video thread.
+ * [pixels] is owned by the frame until the draw phase has copied it out, and is
+ * never written while it is published, so the composable thread can install it
+ * into the Skia [Bitmap] it draws without racing the video thread.
  *
  * The frame must not be handed to Compose as a [Bitmap] owned by the video
  * thread: Compose copies the bitmap's pixels on every draw, so a video thread
@@ -65,6 +67,45 @@ private fun formatMillis(ms: Double): String {
  * renderer is still reading, which crashes the JVM inside Skia.
  */
 private class VideoFrame(val width: Int, val height: Int, val pixels: ByteArray)
+
+/**
+ * Recycles the pixel arrays that carry frames from libVLC's video output thread
+ * to the composable's thread, so playing a clip does not allocate a
+ * frame-sized array per frame.
+ *
+ * A buffer belongs to the pool only while nobody owns it: the video thread
+ * borrows one, and the draw phase returns it once Skia has copied its pixels.
+ * Frames the draw phase never sees are not returned and are collected by the
+ * GC, which is what happens when the display cannot keep up anyway.
+ */
+private class FrameBuffers {
+
+    private val idle = ArrayDeque<ByteArray>()
+
+    /** A buffer of at least [size] bytes, from the pool when one is free. */
+    @Synchronized
+    fun borrow(size: Int): ByteArray {
+        val pooled = idle.removeLastOrNull()
+        return if (pooled != null && pooled.size >= size) pooled else ByteArray(size)
+    }
+
+    /**
+     * Returns [buffer] to the pool. The caller must have copied its pixels out:
+     * the video thread overwrites it as soon as it is borrowed again.
+     */
+    @Synchronized
+    fun recycle(buffer: ByteArray) {
+        if (idle.size < MAX_IDLE) idle.addLast(buffer)
+    }
+
+    private companion object {
+        /** One frame in flight plus one being installed outlives a single buffer. */
+        const val MAX_IDLE = 2
+    }
+}
+
+/** The frame whose pixels the drawn [Bitmap] currently holds. */
+private class InstalledFrame(var frame: VideoFrame? = null)
 
 /**
  * Converts ARGB ints (as delivered by vlcj's RenderCallbackAdapter onDisplay)
@@ -90,18 +131,20 @@ private fun argbIntsToRgbaBytes(pixels: IntArray, dest: ByteArray, pixelCount: I
 }
 
 /**
- * Installs [frame] into [bitmap] and returns it as Compose's [ImageBitmap].
+ * Copies [frame]'s pixels into [bitmap] and hands its buffer back to [buffers].
  *
  * Must only run on the composable's thread: this is the only place that writes
  * the bitmap Compose draws.
  */
-private fun installFrame(bitmap: Bitmap, frame: VideoFrame): ImageBitmap? {
-    val info = ImageInfo(frame.width, frame.height, ColorType.RGBA_8888, ColorAlphaType.OPAQUE)
-    if (!bitmap.installPixels(info, frame.pixels, frame.width * 4)) {
-        logger.debug { "VideoPlayer: could not install ${frame.width}x${frame.height} frame" }
-        return null
+private fun installFrame(bitmap: Bitmap, frame: VideoFrame, buffers: FrameBuffers) {
+    try {
+        val info = ImageInfo(frame.width, frame.height, ColorType.RGBA_8888, ColorAlphaType.OPAQUE)
+        if (!bitmap.installPixels(info, frame.pixels, frame.width * 4)) {
+            logger.debug { "VideoPlayer: could not install ${frame.width}x${frame.height} frame" }
+        }
+    } finally {
+        buffers.recycle(frame.pixels)
     }
-    return bitmap.asComposeImageBitmap()
 }
 
 /**
@@ -135,25 +178,30 @@ fun VideoPlayer(
     onFinished: () -> Unit = {},
 ) {
     val playerRef = remember { AtomicReference<EmbeddedMediaPlayer?>(null) }
-    // The newest frame published by libVLC's video output thread.
-    var latestFrame by remember { mutableStateOf<VideoFrame?>(null) }
-    // The one bitmap Compose draws; written only on this thread (see installFrame).
+    // Written by libVLC's video output thread and read in the draw phase only, so a
+    // new frame repaints this node instead of recomposing the panel.
+    val latestFrame = remember { mutableStateOf<VideoFrame?>(null) }
+    // Mirrors "a frame has arrived" for the placeholder text: it changes twice per
+    // clip rather than once per frame.
+    val hasFrame = remember { mutableStateOf(false) }
+    // The one bitmap Compose draws; written only from the draw phase (see below).
     val frameBitmap = remember { Bitmap() }
+    val frameImage = remember { frameBitmap.asComposeImageBitmap() }
+    val frameBuffers = remember { FrameBuffers() }
+    val installed = remember { InstalledFrame() }
     var totalMs by remember { mutableStateOf(0.0) }
     var currentMs by remember { mutableStateOf(0.0) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val normalizedUri = remember(uri) { normalizeMediaUri(uri) }
 
-    // Installing here (not in the video callback) keeps the drawn bitmap owned by
-    // the composition: a new ImageBitmap per frame also makes Compose redraw it.
-    val frameImage: ImageBitmap? = remember(latestFrame) {
-        latestFrame?.let { installFrame(frameBitmap, it) }
-    }
-
     DisposableEffect(normalizedUri) {
         errorMessage = null
-        latestFrame = null
+        latestFrame.value = null
+        hasFrame.value = false
+        // Its pixels are already in the bitmap and its buffer went back to the pool
+        // when it was installed; dropping the reference just stops it being held.
+        installed.frame = null
         totalMs = 0.0
         currentMs = 0.0
 
@@ -179,9 +227,10 @@ fun VideoPlayer(
                     val h = info.height
                     if (w <= 0 || h <= 0 || pixels.size < w * h) return
 
-                    val rgba = ByteArray(w * h * 4)
+                    val rgba = frameBuffers.borrow(w * h * 4)
                     argbIntsToRgbaBytes(pixels, rgba, w * h)
-                    latestFrame = VideoFrame(w, h, rgba)
+                    latestFrame.value = VideoFrame(w, h, rgba)
+                    if (!hasFrame.value) hasFrame.value = true
                 } catch (t: Throwable) {
                     logger.debug(t) { "VideoPlayer.onDisplay: frame dropped" }
                 }
@@ -263,8 +312,41 @@ fun VideoPlayer(
         tag = "VideoPlayer",
     )
 
-    Box(modifier = modifier.background(Color.Black)) {
-        val frame = frameImage
+    Box(
+        modifier = modifier
+            .background(Color.Black)
+            // The frame is read and installed in the draw phase: a new frame
+            // repaints this node and leaves composition alone.
+            .drawBehind {
+                if (errorMessage != null) return@drawBehind
+                val frame = latestFrame.value ?: return@drawBehind
+                if (installed.frame !== frame) {
+                    installed.frame = frame
+                    installFrame(frameBitmap, frame, frameBuffers)
+                }
+                val width = frame.width
+                val height = frame.height
+                if (width <= 0 || height <= 0 || size.width <= 0f || size.height <= 0f) {
+                    return@drawBehind
+                }
+                // ContentScale.Fit: the whole frame, centred in the panel.
+                val scale = min(size.width / width, size.height / height)
+                val dstWidth = (width * scale).roundToInt()
+                val dstHeight = (height * scale).roundToInt()
+                if (dstWidth <= 0 || dstHeight <= 0) return@drawBehind
+                drawImage(
+                    image = frameImage,
+                    srcOffset = IntOffset.Zero,
+                    srcSize = IntSize(width, height),
+                    dstOffset = IntOffset(
+                        ((size.width - dstWidth) / 2f).roundToInt(),
+                        ((size.height - dstHeight) / 2f).roundToInt(),
+                    ),
+                    dstSize = IntSize(dstWidth, dstHeight),
+                    filterQuality = FilterQuality.Low,
+                )
+            },
+    ) {
         val err = errorMessage
         when {
             err != null -> Text(
@@ -272,13 +354,7 @@ fun VideoPlayer(
                 color = Color.Red,
                 modifier = Modifier.align(Alignment.Center).padding(16.dp),
             )
-            frame != null -> Image(
-                bitmap = frame,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit,
-            )
-            else -> Text(
+            !hasFrame.value -> Text(
                 text = "Loading\u2026",
                 color = Color.White,
                 modifier = Modifier.align(Alignment.Center),

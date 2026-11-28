@@ -23,7 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import app.ui.theme.Palette
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,21 +52,56 @@ private fun formatMillis(ms: Double): String {
 }
 
 /**
- * Converts ARGB ints (as delivered by vlcj's RenderCallbackAdapter onDisplay)
- * into a ByteArray with RGBA byte order for Skia's RGBA_8888 pixel format.
+ * One decoded video frame, handed from libVLC's video output thread to the
+ * composable's thread.
  *
- * Input:  pixel[i] = Java int 0xAARRGGBB
+ * [pixels] is freshly allocated for every frame and is never written again
+ * once the frame is published, so the composable thread can install it into
+ * the Skia [Bitmap] it draws without racing the video thread.
+ *
+ * The frame must not be handed to Compose as a [Bitmap] owned by the video
+ * thread: Compose copies the bitmap's pixels on every draw, so a video thread
+ * that re-installs or frees those pixels at the same time frees memory the
+ * renderer is still reading, which crashes the JVM inside Skia.
+ */
+private class VideoFrame(val width: Int, val height: Int, val pixels: ByteArray)
+
+/**
+ * Converts ARGB ints (as delivered by vlcj's RenderCallbackAdapter onDisplay)
+ * into [dest], with RGBA byte order for Skia's RGBA_8888 pixel format.
+ *
+ * Only the first [pixelCount] pixels are converted: the callback buffer is
+ * reused while libVLC renegotiates the format, so it can be larger than the
+ * frame it currently describes.
+ *
+ * Input:  pixels[i] = Java int 0xAARRGGBB
  * Output: dest[4*i..4*i+3] = [R, G, B, A]
  */
-private fun argbIntsToRgbaBytes(pixels: IntArray, dest: ByteArray) {
+private fun argbIntsToRgbaBytes(pixels: IntArray, dest: ByteArray, pixelCount: Int) {
     var idx = 0
-    for (pixel in pixels) {
+    for (i in 0 until pixelCount) {
+        val pixel = pixels[i]
         dest[idx] = ((pixel shr 16) and 0xFF).toByte()
         dest[idx + 1] = ((pixel shr 8) and 0xFF).toByte()
         dest[idx + 2] = (pixel and 0xFF).toByte()
         dest[idx + 3] = ((pixel shr 24) and 0xFF).toByte()
         idx += 4
     }
+}
+
+/**
+ * Installs [frame] into [bitmap] and returns it as Compose's [ImageBitmap].
+ *
+ * Must only run on the composable's thread: this is the only place that writes
+ * the bitmap Compose draws.
+ */
+private fun installFrame(bitmap: Bitmap, frame: VideoFrame): ImageBitmap? {
+    val info = ImageInfo(frame.width, frame.height, ColorType.RGBA_8888, ColorAlphaType.OPAQUE)
+    if (!bitmap.installPixels(info, frame.pixels, frame.width * 4)) {
+        logger.debug { "VideoPlayer: could not install ${frame.width}x${frame.height} frame" }
+        return null
+    }
+    return bitmap.asComposeImageBitmap()
 }
 
 /**
@@ -100,59 +135,53 @@ fun VideoPlayer(
     onFinished: () -> Unit = {},
 ) {
     val playerRef = remember { AtomicReference<EmbeddedMediaPlayer?>(null) }
-    var currentFrame by remember { mutableStateOf<ImageBitmap?>(null) }
-    val widthRef = remember { mutableStateOf(0) }
-    val heightRef = remember { mutableStateOf(0) }
+    // The newest frame published by libVLC's video output thread.
+    var latestFrame by remember { mutableStateOf<VideoFrame?>(null) }
+    // The one bitmap Compose draws; written only on this thread (see installFrame).
+    val frameBitmap = remember { Bitmap() }
     var totalMs by remember { mutableStateOf(0.0) }
     var currentMs by remember { mutableStateOf(0.0) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val normalizedUri = remember(uri) { normalizeMediaUri(uri) }
 
+    // Installing here (not in the video callback) keeps the drawn bitmap owned by
+    // the composition: a new ImageBitmap per frame also makes Compose redraw it.
+    val frameImage: ImageBitmap? = remember(latestFrame) {
+        latestFrame?.let { installFrame(frameBitmap, it) }
+    }
+
     DisposableEffect(normalizedUri) {
         errorMessage = null
-        currentFrame = null
-        widthRef.value = 0
-        heightRef.value = 0
+        latestFrame = null
         totalMs = 0.0
         currentMs = 0.0
 
         val factory = VlcSupport.get()
 
+        // Size of the frame the callback is currently producing. Set on the video
+        // thread and read from it, so it is swapped atomically with the format.
+        val frameInfo = AtomicReference<ImageInfo?>(null)
+
         // Pre-allocate the render callback buffer — vlcj 4.x RenderCallbackAdapter
         // does NOT auto-initialise it, and display() will NPE if buffer is null.
         val initialBuffer = IntArray(1920 * 1080) // resized once format is known
 
-        // reusable buffers to avoid per-frame allocations
-        var byteBuffer: ByteArray? = null
-        var skiaBitmap: org.jetbrains.skia.Bitmap? = null
-        var prevW = 0
-        var prevH = 0
-
         // --- render callback (receives pixel data for each frame) ---
+        // Runs on libVLC's video output thread: it only copies the decoded pixels
+        // into a fresh array and publishes that. It never touches a Skia object,
+        // which is what the composable's thread draws from.
         val renderCb = object : RenderCallbackAdapter(initialBuffer) {
             override fun onDisplay(mediaPlayer: MediaPlayer, pixels: IntArray) {
                 try {
-                    val w = widthRef.value
-                    val h = heightRef.value
-                    if (w <= 0 || h <= 0 || pixels.isEmpty()) return
+                    val info = frameInfo.get() ?: return
+                    val w = info.width
+                    val h = info.height
+                    if (w <= 0 || h <= 0 || pixels.size < w * h) return
 
-                    val needed = w * h * 4
-                    if (byteBuffer == null || byteBuffer!!.size < needed) {
-                        byteBuffer = ByteArray(needed)
-                    }
-                    argbIntsToRgbaBytes(pixels, byteBuffer!!)
-
-                    val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.OPAQUE)
-                    if (skiaBitmap == null || prevW != w || prevH != h) {
-                        skiaBitmap?.close()
-                        skiaBitmap = Bitmap().apply { allocPixels(info) }
-                        prevW = w
-                        prevH = h
-                    }
-                    skiaBitmap!!.installPixels(info, byteBuffer!!, w * 4)
-                    @Suppress("DEPRECATION")
-                    currentFrame = skiaBitmap!!.asImageBitmap()
+                    val rgba = ByteArray(w * h * 4)
+                    argbIntsToRgbaBytes(pixels, rgba, w * h)
+                    latestFrame = VideoFrame(w, h, rgba)
                 } catch (t: Throwable) {
                     logger.debug(t) { "VideoPlayer.onDisplay: frame dropped" }
                 }
@@ -162,9 +191,10 @@ fun VideoPlayer(
         // --- buffer-format callback (tells VLC what pixel format we want) ---
         val bufferFormatCb = object : BufferFormatCallback {
             override fun getBufferFormat(sourceWidth: Int, sourceHeight: Int): BufferFormat {
-                widthRef.value = sourceWidth
-                heightRef.value = sourceHeight
                 val pitch = sourceWidth * 4
+                frameInfo.set(
+                    ImageInfo(sourceWidth, sourceHeight, ColorType.RGBA_8888, ColorAlphaType.OPAQUE)
+                )
                 // Resize the render callback buffer to match actual video dimensions
                 renderCb.setBuffer(IntArray(sourceWidth * sourceHeight))
                 return BufferFormat("RV32", sourceWidth, sourceHeight, intArrayOf(pitch), intArrayOf(sourceHeight))
@@ -234,7 +264,7 @@ fun VideoPlayer(
     )
 
     Box(modifier = modifier.background(Color.Black)) {
-        val frame = currentFrame
+        val frame = frameImage
         val err = errorMessage
         when {
             err != null -> Text(

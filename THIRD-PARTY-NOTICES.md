@@ -25,6 +25,7 @@ sick is licensed under the GNU General Public License, version 3 (see `LICENSE`)
 | Woodstox 6.7.0 | Apache 2.0 | <https://github.com/FasterXML/woodstox> |
 | Stax2 API 4.2.2 | BSD 2-Clause | <https://github.com/FasterXML/stax2-api> |
 | ZXing core 3.5.3 | Apache 2.0 | <https://github.com/zxing/zxing> |
+| avif-imageio-native-reader 0.1.0, with libavif and dav1d natives for Windows, macOS and Linux | LGPL 3.0 (libavif, dav1d: BSD 2-Clause) | <https://github.com/nemanjastokuca/imageio-avif> |
 | kotlin-logging 5.1.4 | Apache 2.0 | <https://github.com/oshai/kotlin-logging> |
 | SLF4J API 2.0.13 | MIT | <https://github.com/qos-ch/slf4j> |
 | Typesafe Config 1.4.3 | Apache 2.0 | <https://github.com/lightbend/config> |

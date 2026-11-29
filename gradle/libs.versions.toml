@@ -10,6 +10,7 @@ zxing = "3.5.3"
 
 [libraries]
 arrow-core = { module = "io.arrow-kt:arrow-core", version = "1.2.4" }
+avif-imageio-native-reader = { module = "io.github.nemanjastokuca:avif-imageio-native-reader", version = "0.1.0" }
 jackson-dataformat-xml = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-xml", version.ref = "jackson" }
 jackson-module-parameter-names = { module = "com.fasterxml.jackson.module:jackson-module-parameter-names", version.ref = "jackson" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }

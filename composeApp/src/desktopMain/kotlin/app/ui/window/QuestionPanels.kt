@@ -10,6 +10,7 @@ import app.state.isImage
 import app.ui.media.AudioPlayer
 import app.ui.media.AudioProgress
 import app.ui.media.VideoPlayer
+import app.ui.media.decodeImage
 import app.ui.media.normalizeMediaUri
 import app.ui.theme.LocalPanelSizes
 import app.ui.theme.Palette
@@ -41,7 +42,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.SubcomposeLayout
-import androidx.compose.ui.res.loadImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
@@ -368,7 +368,7 @@ private fun RenderShownItem(
             val bitmap = remember(item.absolutePath) {
                 runCatching {
                     java.io.File(item.absolutePath).inputStream().buffered()
-                        .use(::loadImageBitmap)
+                        .use(::decodeImage)
                 }.getOrNull()
             }
             if (bitmap != null)
@@ -379,7 +379,7 @@ private fun RenderShownItem(
         is QuestionDisplayItem.RemoteImage -> {
             val bitmap = remember(item.url) {
                 runCatching {
-                    item.url.openStream().buffered().use(::loadImageBitmap)
+                    item.url.openStream().buffered().use(::decodeImage)
                 }.getOrNull()
             }
             if (bitmap != null)

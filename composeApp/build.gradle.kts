@@ -39,6 +39,7 @@ kotlin {
             implementation(libs.kotlin.logging)
             implementation(libs.logback.classic)
             implementation(libs.zxing.core)
+            implementation(libs.avif.imageio.native.reader)
             implementation(libs.vlcj)
             implementation(libs.jackson.dataformat.xml)
             implementation(libs.jackson.module.parameter.names)

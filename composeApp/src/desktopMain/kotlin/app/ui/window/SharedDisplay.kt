@@ -4,6 +4,7 @@ import app.state.AudioPlaybackState
 import app.state.BoardView
 import app.state.SharedDisplayView
 import app.state.Panel
+import app.ui.components.FittedCardText
 import app.ui.components.PlayerCards
 import app.ui.components.QrCode
 import app.ui.theme.LocalPanelSizes
@@ -24,20 +25,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Card
-import androidx.compose.material.LocalTextStyle
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Surface
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -191,9 +186,11 @@ internal fun BoardOverview(board: BoardView) {
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(gap),
                 ) {
-                    BoardThemeCard(
-                        name = theme.name,
+                    FittedCardText(
+                        text = theme.name,
                         maxFontSize = themeSize,
+                        color = Palette.ThemeNameColor,
+                        fontWeight = FontWeight.Bold,
                         modifier = Modifier.width(themeWidth).fillMaxHeight()
                             .background(Palette.ThemeCardBg, shape).padding(horizontal = 12.dp),
                     )
@@ -219,29 +216,5 @@ internal fun BoardOverview(board: BoardView) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun BoardThemeCard(name: String, maxFontSize: TextUnit, modifier: Modifier) {
-    val measurer = rememberTextMeasurer()
-    val style = LocalTextStyle.current.copy(
-        fontWeight = FontWeight.Bold,
-        color = Palette.ThemeNameColor,
-        lineHeight = 1.15.em,
-        letterSpacing = 0.sp,
-    )
-    BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
-        val fontSize = remember(name, maxFontSize, style, measurer, constraints) {
-            // Measure the full wrapped text before applying the card's height limit.
-            val widthLimit = Constraints(maxWidth = constraints.maxWidth)
-            val largest = maxFontSize.value.toInt().coerceAtLeast(8)
-            val size = (largest downTo 8).firstOrNull { size ->
-                val layout = measurer.measure(name, style.copy(fontSize = size.sp), constraints = widthLimit)
-                layout.size.height <= constraints.maxHeight && !layout.didOverflowWidth
-            }
-            (size ?: 8).sp
-        }
-        Text(name, style = style, fontSize = fontSize, overflow = TextOverflow.Ellipsis)
     }
 }

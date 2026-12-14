@@ -6,8 +6,9 @@ import java.net.URL
 
 sealed interface QuestionDisplayItem {
     data class Text(val text: String) : QuestionDisplayItem
-    data class LocalImage(val absolutePath: String) : QuestionDisplayItem
-    data class RemoteImage(val url: URL) : QuestionDisplayItem
+    sealed interface Image : QuestionDisplayItem
+    data class LocalImage(val absolutePath: String) : Image
+    data class RemoteImage(val url: URL) : Image
     data class LocalVideo(val absolutePath: String) : QuestionDisplayItem
     data class RemoteVideo(val url: URL) : QuestionDisplayItem
     data class LocalAudio(val absolutePath: String) : QuestionDisplayItem
@@ -38,11 +39,8 @@ fun Content.toDisplayItem(): QuestionDisplayItem = when (this) {
     }
 }
 
-fun QuestionDisplayItem.isImage(): Boolean =
-    this is QuestionDisplayItem.LocalImage || this is QuestionDisplayItem.RemoteImage
-
 fun QuestionDisplayItem.isPlayable(): Boolean = when (this) {
     is QuestionDisplayItem.LocalVideo, is QuestionDisplayItem.RemoteVideo,
     is QuestionDisplayItem.LocalAudio, is QuestionDisplayItem.RemoteAudio -> true
-    is QuestionDisplayItem.Text, is QuestionDisplayItem.LocalImage, is QuestionDisplayItem.RemoteImage -> false
+    is QuestionDisplayItem.Text, is QuestionDisplayItem.Image -> false
 }

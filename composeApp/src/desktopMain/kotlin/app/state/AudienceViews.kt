@@ -32,6 +32,8 @@ data class HostView(
     val board: BoardView?,
     /** The answer in words, or null when no question is in play. */
     val answerSummary: List<String>?,
+    /** Preview simple answer images until the answer panel takes over. */
+    val answerImages: List<QuestionDisplayItem.Image>,
     val controls: HostControls,
     val panelTitle: String,
     val panel: Panel,
@@ -189,6 +191,10 @@ fun audienceViews(
             phaseName = phase.name,
             board = board.takeIf { phase == GamePhase.ChoosingQuestion },
             answerSummary = question?.answer?.hostSummary(),
+            answerImages = if (hostPanel is Panel.Answer) emptyList() else {
+                (question?.answer as? PackAnswer.Simple)?.contents.orEmpty()
+                    .mapNotNull { it.toDisplayItem() as? QuestionDisplayItem.Image }
+            },
             controls = hostControls(state, phase, playback, hasPack),
             panelTitle = if (hostPanel is Panel.Answer) "Answer" else "Current Question",
             panel = hostPanel,
@@ -242,7 +248,7 @@ private fun questionPanel(
             Panel.Question(
                 theme = theme,
                 price = question.price,
-                items = items.shown(playback.media, point, pointAt = if (point != null) items.indexOfFirst { it.isImage() } else -1),
+                items = items.shown(playback.media, point),
                 options = (question.answer as? PackAnswer.Select)?.options,
                 revealCorrectOption = host,
                 timer = timerView(state, phase),
@@ -253,12 +259,12 @@ private fun questionPanel(
     }
 }
 
-/** Attaches [media] to the playable item it plays, counted in play order, and [point] to the item at [pointAt]. */
+/** Attaches [media] to the playable item it plays, counted in play order, and [point] to the first image. */
 private fun List<QuestionDisplayItem>.shown(
     media: MediaSlot?,
     point: PackAnswer.Point? = null,
-    pointAt: Int = -1,
 ): List<ShownItem> {
+    val pointAt = if (point != null) indexOfFirst { it is QuestionDisplayItem.Image } else -1
     var mediaIndex = 0
     return mapIndexed { index, item ->
         val slot = if (item.isPlayable()) {

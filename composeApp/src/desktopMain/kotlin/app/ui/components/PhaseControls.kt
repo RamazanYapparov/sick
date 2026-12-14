@@ -3,10 +3,15 @@ package app.ui.components
 import app.ui.theme.Palette
 import app.session.DesktopSessionController
 import app.state.HostControls
+import app.state.QuestionDisplayItem
 import app.state.TimerView
+import app.ui.media.loadBitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,12 +19,19 @@ import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.sick.service.ScoreMultiplier
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun PhaseControls(controls: HostControls, controller: DesktopSessionController) {
@@ -164,9 +176,8 @@ private fun AcceptButtonGroup(onAccept: (ScoreMultiplier) -> Unit) {
     }
 }
 
-/** The answer in words, or a placeholder when [summary] is null because no question is in play. */
 @Composable
-internal fun HostAnswerCard(summary: List<String>?) {
+internal fun HostAnswerCard(summary: List<String>?, images: List<QuestionDisplayItem.Image>) {
     SectionCard("Host Answer") {
         if (summary == null) {
             Text("No active question.")
@@ -174,6 +185,28 @@ internal fun HostAnswerCard(summary: List<String>?) {
             summary.forEach { line ->
                 Text(line)
             }
+            if (images.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    images.forEach { image ->
+                        AnswerImage(image, Modifier.weight(1f).height(220.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnswerImage(image: QuestionDisplayItem.Image, modifier: Modifier) {
+    val result by produceState<Result<ImageBitmap>?>(null, image) {
+        value = withContext(Dispatchers.IO) { image.loadBitmap() }
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        val bitmap = result?.getOrNull()
+        when {
+            bitmap != null -> Image(bitmap, "Correct answer", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            result == null -> Text("Loading image…")
+            else -> Text("Image unavailable", color = Palette.Error)
         }
     }
 }

@@ -29,6 +29,7 @@ import com.sick.model.Round
 import com.sick.model.RoundType
 import com.sick.model.Theme
 import java.net.URL
+import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -113,6 +114,52 @@ class AudienceViewsTest {
     }
 
     @Test
+    fun `an image-only answer is previewed by the host until both windows show the answer`() {
+        val image = Content.Media(Content.Type.Image, Content.Media.Source.Local(Path.of("answer.png")))
+        val answer = Answer.Simple(right = emptyList(), wrong = emptyList(), contents = listOf(image))
+        val question = question(Content.Text("Q"), answer = answer)
+        val table = Table(question).start()
+        val preview = QuestionDisplayItem.LocalImage("answer.png")
+
+        table.go(QuestionSelected(question.id))
+        assertEquals(listOf(preview), table.views().host.answerImages)
+        assertIs<Panel.Revealing>(table.views().sharedDisplay.panel)
+
+        for (event in listOf(QuestionRevealed, PlayerBuzzed(table.players.single()))) {
+            table.go(event)
+            val views = table.views()
+            assertEquals(listOf(preview), views.host.answerImages)
+            val prompt = listOf(ShownItem(QuestionDisplayItem.Text("Q")))
+            assertEquals(prompt, assertIs<Panel.Question>(views.host.panel).items)
+            assertEquals(prompt, assertIs<Panel.Question>(views.sharedDisplay.panel).items)
+        }
+
+        table.go(HostAccepted())
+        val shown = table.views()
+        assertTrue(shown.host.answerImages.isEmpty())
+        assertEquals(listOf(ShownItem(preview)), assertIs<Panel.Answer>(shown.host.panel).items)
+        assertEquals(listOf(ShownItem(preview)), assertIs<Panel.Answer>(shown.sharedDisplay.panel).items)
+    }
+
+    @Test
+    fun `the host previews only images from a mixed answer in pack order`() {
+        val answer = Answer.Simple(
+            right = listOf("yes"),
+            wrong = emptyList(),
+            contents = listOf(image("first"), audio("clip"), Content.Text("Explanation"), image("second")),
+        )
+        val question = question(image("prompt"), answer = answer)
+        val table = Table(question).start()
+        table.go(QuestionSelected(question.id))
+        table.go(QuestionRevealed)
+
+        val host = table.views().host
+        assertEquals(listOf(image("first").toDisplayItem(), image("second").toDisplayItem()), host.answerImages)
+        assertEquals("Right: yes", host.answerSummary?.first())
+        assertNull(table.playback.view.media)
+    }
+
+    @Test
     fun `a Point Answer is marked on the first image for the host, and for the room once shown`() {
         val first = image("first")
         val point = Answer.Point(image = first, x = 0.5, y = 0.5, aspectRatio = 1.0, deviation = 0.1)
@@ -122,6 +169,7 @@ class AudienceViewsTest {
         table.go(QuestionRevealed)
 
         val playing = table.views()
+        assertTrue(playing.host.answerImages.isEmpty())
         assertEquals(listOf(null, point, null), assertIs<Panel.Question>(playing.host.panel).items.map { it.point })
         assertTrue(assertIs<Panel.Question>(playing.sharedDisplay.panel).items.all { it.point == null })
 

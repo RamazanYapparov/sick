@@ -6,11 +6,10 @@ import app.state.Panel
 import app.state.QuestionDisplayItem
 import app.state.ShownItem
 import app.state.TimerView
-import app.state.isImage
 import app.ui.media.AudioPlayer
 import app.ui.media.AudioProgress
 import app.ui.media.VideoPlayer
-import app.ui.media.decodeImage
+import app.ui.media.loadBitmap
 import app.ui.media.normalizeMediaUri
 import app.ui.theme.LocalPanelSizes
 import app.ui.theme.Palette
@@ -276,7 +275,7 @@ private fun QuestionContent(
     val fixedBodySize = sizes.body
     val gap = sizes.gap
     val hasTextBlock = selectOptions != null || items.any { it.item is QuestionDisplayItem.Text }
-    val imageCount = items.count { it.item.isImage() }
+    val imageCount = items.count { it.item is QuestionDisplayItem.Image }
 
     @Composable
     fun TextBlock(size: TextUnit) {
@@ -298,7 +297,7 @@ private fun QuestionContent(
         val media = items.withIndex()
             .filter { it.value.item !is QuestionDisplayItem.Text }
             .associate { (index, shown) ->
-                val maxHeight = if (shown.item.isImage()) imageCap else height
+                val maxHeight = if (shown.item is QuestionDisplayItem.Image) imageCap else height
                 index to subcompose("media" to index) { renderItem(shown, fixedBodySize) }
                     .map { it.measure(Constraints(maxWidth = width, maxHeight = maxHeight)) }
             }
@@ -364,28 +363,17 @@ private fun RenderShownItem(
                 lineHeight = bodySize * 1.4f,
                 color = Color.White,
             )
-        is QuestionDisplayItem.LocalImage -> {
-            val bitmap = remember(item.absolutePath) {
-                runCatching {
-                    java.io.File(item.absolutePath).inputStream().buffered()
-                        .use(::decodeImage)
-                }.getOrNull()
-            }
-            if (bitmap != null)
+        is QuestionDisplayItem.Image -> {
+            val bitmap = remember(item) { item.loadBitmap().getOrNull() }
+            if (bitmap != null) {
                 ImageItem(bitmap, shown.point)
-            else
-                Text("Image not found: ${item.absolutePath}", color = Color.Red, fontSize = bodySize)
-        }
-        is QuestionDisplayItem.RemoteImage -> {
-            val bitmap = remember(item.url) {
-                runCatching {
-                    item.url.openStream().buffered().use(::decodeImage)
-                }.getOrNull()
+            } else {
+                val message = when (item) {
+                    is QuestionDisplayItem.LocalImage -> "Image not found: ${item.absolutePath}"
+                    is QuestionDisplayItem.RemoteImage -> "Image unavailable: ${item.url}"
+                }
+                Text(message, color = Color.Red, fontSize = bodySize)
             }
-            if (bitmap != null)
-                ImageItem(bitmap, shown.point)
-            else
-                Text("Image unavailable: ${item.url}", color = Color.Red, fontSize = bodySize)
         }
         is QuestionDisplayItem.LocalVideo -> MediaItem(shown.media, onMediaEnded) { paused, onFinished ->
             val uri = remember(item.absolutePath) { normalizeMediaUri(item.absolutePath) }

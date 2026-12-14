@@ -77,7 +77,7 @@ internal fun HostWindowContent(controller: DesktopSessionController, view: HostV
                 }
 
                 // Host answer right below the question board
-                HostAnswerCard(view.answerSummary)
+                HostAnswerCard(view.answerSummary, view.answerImages)
 
                 PhaseControls(controls = view.controls, controller = controller)
 

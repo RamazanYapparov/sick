@@ -20,6 +20,9 @@ sealed class GameError(val message: String) {
 
     class PlayerError(val inner: com.sick.service.PlayerError) : GameError(inner.message)
     class QuestionNotFound(id: UUID) : GameError("Question $id not found")
+    class ForbiddenSelection : GameError("Only the Chooser may select a question")
+    class StaleSelection : GameError("The question selection turn has ended")
+    class QuestionUnavailable : GameError("Question is played or outside the current round")
 }
 
 /**
@@ -63,6 +66,21 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
         synchronized(lock) { listeners.remove(listener) }
     }
 
+    fun snapshot(): EngineSnapshot = synchronized(lock) { EngineSnapshot(_state, _phase) }
+
+    /** Atomically subscribe and hand off the initial snapshot. Callbacks must only enqueue. */
+    fun observe(listener: (EngineSnapshot) -> Unit): AutoCloseable = synchronized(lock) {
+        val adapter: (EngineTransition) -> Unit = { listener(EngineSnapshot(it.state, it.phase)) }
+        listeners.add(adapter)
+        listener(EngineSnapshot(_state, _phase))
+        AutoCloseable { removeListener(adapter) }
+    }
+
+    /** Correlate a command result with the exact revision at which it was decided. */
+    fun processObserved(event: GameEvent): EngineResult = synchronized(lock) {
+        EngineResult(process(event), EngineSnapshot(_state, _phase))
+    }
+
     fun process(event: GameEvent): Either<GameError, GameState> = synchronized(lock) {
         logger.trace { "process: event=${event::class.simpleName}, phase=$_phase, thread=${Thread.currentThread().name}" }
 
@@ -78,6 +96,10 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
             _previousPhase = oldPhase
             _state = newState
             _phase = nextPhase(event, oldState)
+            _state = _state.copy(
+                revision = oldState.revision + 1,
+                selectionTurn = oldState.selectionTurn + if (_phase == GamePhase.ChoosingQuestion && oldPhase != _phase) 1 else 0,
+            )
             logger.debug { "process: ${event::class.simpleName} $_previousPhase -> $_phase (${_state.timerRemaining}s)" }
             notifyListeners(event)
             _state
@@ -94,7 +116,7 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
                 AdjustPlayerScore::class,
             )
             GamePhase.ChoosingPlayer -> setOf(SelectActivePlayer::class, SkipRound::class, AdjustPlayerScore::class, PlayerLeft::class)
-            GamePhase.ChoosingQuestion -> setOf(QuestionSelected::class, SkipRound::class, AdjustPlayerScore::class, PlayerLeft::class)
+            GamePhase.ChoosingQuestion -> setOf(QuestionSelected::class, PlayerSelectedQuestion::class, SkipRound::class, AdjustPlayerScore::class, PlayerLeft::class)
             GamePhase.RevealingQuestion -> setOf(QuestionRevealed::class, SkipQuestion::class, AdjustPlayerScore::class)
             GamePhase.ShowingQuestion -> setOf(
                 PlayerBuzzed::class,
@@ -129,7 +151,7 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
         return when (event) {
             is PauseTimer -> if (_state.isTimerPaused) GameError.InvalidEvent(event, _phase) else null
             is ResumeTimer -> if (!_state.isTimerPaused) GameError.InvalidEvent(event, _phase) else null
-            is PlayerBuzzed -> if (_state.isTimerPaused) GameError.InvalidEvent(event, _phase) else null
+            is PlayerBuzzed, is PlayerSkipped -> if (_state.isTimerPaused) GameError.InvalidEvent(event, _phase) else null
             // A paused answer timer cannot expire; a stale expiry must not penalise the player.
             is AnswerTimerExpired -> if (_state.isTimerPaused) GameError.InvalidEvent(event, _phase) else null
             // A started game keeps at least one player.
@@ -148,11 +170,25 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
 
             is SelectActivePlayer -> _state.copy(activePlayerId = event.playerId)
 
-            is QuestionSelected -> {
-                val question = ensureNotNull(findQuestion(event.questionId)) { GameError.QuestionNotFound(event.questionId) }
+            is QuestionSelected, is PlayerSelectedQuestion -> {
+                val questionId = when (event) {
+                    is QuestionSelected -> event.questionId
+                    is PlayerSelectedQuestion -> {
+                        ensureKnownPlayer(event.playerId).bind()
+                        ensure(event.playerId == _state.activePlayerId) { GameError.ForbiddenSelection() }
+                        ensure(event.selectionTurn == _state.selectionTurn) { GameError.StaleSelection() }
+                        event.questionId
+                    }
+                    else -> error("Not a selection")
+                }
+                val question = ensureNotNull(findQuestion(questionId)) { GameError.QuestionNotFound(questionId) }
+                ensure(questionId !in _state.playedQuestionIds &&
+                    _state.currentRound?.themes?.any { theme -> theme.questions.any { it.id == questionId } } == true
+                ) { GameError.QuestionUnavailable() }
                 _state.copy(
                     currentQuestion = question,
-                    playedQuestionIds = _state.playedQuestionIds + event.questionId,
+                    playedQuestionIds = _state.playedQuestionIds + questionId,
+                    answeringPlayerId = null,
                     timerRemaining = _state.timerSeconds,
                     answerTimerRemaining = _state.answerTimerSeconds,
                     isTimerPaused = false,
@@ -331,7 +367,7 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
     private fun nextPhase(event: GameEvent, oldState: GameState): GamePhase = when (event) {
         is StartGame -> GamePhase.ChoosingPlayer
         is SelectActivePlayer -> GamePhase.ChoosingQuestion
-        is QuestionSelected -> GamePhase.RevealingQuestion
+        is QuestionSelected, is PlayerSelectedQuestion -> GamePhase.RevealingQuestion
         is QuestionRevealed -> GamePhase.ShowingQuestion
         is PlayerBuzzed -> GamePhase.PlayerAnswering
         is PlayerSkipped -> {

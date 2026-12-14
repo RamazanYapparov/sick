@@ -52,6 +52,7 @@ private val logger = KotlinLogging.logger {}
 class DesktopSessionController(
     private val scope: CoroutineScope,
     private val port: Int = 8080,
+    private val packHistory: PackHistory = PackHistory(),
 ) {
     /** The loaded pack; its extracted media live until it is closed. */
     private var openedPack: OpenedPack? = null
@@ -60,7 +61,6 @@ class DesktopSessionController(
     private var loadedPackKey: String? = null
     private var scannedPacks: List<ScannedPackInfo> = emptyList()
     private var isScanningPacks: Boolean = false
-    private val packHistory = PackHistory()
 
     /** Where there is no Recycle Bin, deleting a pack is permanent. */
     val canMoveToTrash: Boolean =
@@ -167,7 +167,6 @@ class DesktopSessionController(
     fun startGame() = dispatch(StartGame)
     fun selectActivePlayer(playerId: UUID) = dispatch(SelectActivePlayer(playerId))
     fun selectQuestion(questionId: UUID) {
-        showCompleted = false
         dispatch(QuestionSelected(questionId))
     }
     fun chooseAnsweringPlayer(playerId: UUID) = dispatch(PlayerBuzzed(playerId))
@@ -314,6 +313,9 @@ class DesktopSessionController(
             EventQueue.invokeLater {
                 targetPlayback.onTransition(transition)
                 if (targetPlayback === playback) {
+                    if (transition.phase == GamePhase.RevealingQuestion && transition.previousPhase == GamePhase.ChoosingQuestion) {
+                        showCompleted = false
+                    }
                     loadedPackKey?.let { packHistory.record(it, transition, System.currentTimeMillis()) }
                     publishState()
                 }

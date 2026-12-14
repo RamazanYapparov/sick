@@ -4,6 +4,9 @@ import java.util.UUID
 
 data class GameState(
     val pack: Package,
+    val revision: Long = 0,
+    /** Increments only when entering ChoosingQuestion, independent of score/timer updates. */
+    val selectionTurn: Long = 0,
     val players: List<Player> = emptyList(),
     val currentRoundIndex: Int = 0,
     val activePlayerId: UUID? = null,

@@ -8,7 +8,7 @@ Desktop quiz game host for SIQ question packs, the format made for [SIGame](http
 - `core` - game engine, models, scoring, timer
 - `siq` - SIQ pack extraction and mapping into domain models
 - `siq/xml` - raw XML parsing models
-- `server` - embedded HTTP server for the player buzzer page
+- `server` - embedded HTTP/WebSocket server for the phone page
 
 ## Requirements
 
@@ -42,14 +42,39 @@ The app starts:
 4. Open the buzzer page on player phones:
    `http://<host-machine-ip>:8080`
 5. Click `Start Game`.
-6. Choose the active player.
-7. Let that player choose a question.
+6. Name the Chooser from the players with the lowest score.
+7. The Chooser taps a price on their phone, or the host selects it on the board.
 8. Use the host controls to:
    - choose the answering player manually if needed
    - mark answers `Correct` or `Wrong`
    - `Skip Question`
    - adjust scores manually
    - advance to the next round
+
+## Playing on phones
+
+Join by name on the host's address (or scan the QR code on the Shared Display).
+The Chooser sees the current round's themes and prices in stacked rows; tapping an
+available price selects immediately. Other players see who is choosing. The host
+can also select; the first valid selection wins. Accepting an answer transfers
+the Chooser role to the Answering Player.
+
+Phones show scores, game status, and large Buzz and Skip controls. Players answer
+aloud; question content and answers remain on the desktop windows. Live status
+is advisory: the host engine decides whether each Buzz or Skip is eligible,
+including Late Buzzes while another player answers. Reaction Time is measured
+at the host, as described in [ADR 0001](docs/adr/0001-reaction-time-measured-at-host.md).
+
+The phone reconnects automatically after a temporary connection loss. Commands
+are never saved or replayed: if an acknowledgement is lost, the page refreshes
+game state. Removal, reset, or loading another Pack returns the phone to joining.
+Refreshing the page also uses the name-based join flow; multiple tabs with the
+same name share one player's eligibility. All phone assets are served locally;
+internet access is unnecessary during play.
+
+Transport, limits, and JSON messages are documented in
+[ADR 0005](docs/adr/0005-reactive-phone-websocket.md) and the
+[phone protocol](docs/phone-protocol.md).
 
 ## SIQ packs
 
@@ -87,6 +112,18 @@ Run core tests:
 
 ```bash
 ./gradlew :core:test
+```
+
+Run the feature suites on Windows:
+
+```powershell
+.\gradlew.bat :core:test :server:test :composeApp:desktopTest --console=plain
+```
+
+Focused phone client checks use Node's built-in test runner (no dependencies):
+
+```powershell
+node --test server/src/test/js/phone.test.cjs
 ```
 
 ## Portable Windows exe

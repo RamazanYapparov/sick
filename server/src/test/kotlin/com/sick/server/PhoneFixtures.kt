@@ -1,0 +1,26 @@
+package com.sick.server
+
+import com.sick.engine.GameEngine
+import com.sick.event.*
+import com.sick.model.*
+import java.util.UUID
+
+internal val phoneQuestionIds = List(3) { UUID.nameUUIDFromBytes("phone-question-$it".toByteArray()) }
+internal fun phoneEngine(): GameEngine {
+    val questions = phoneQuestionIds.map { id -> Question(
+        id = id, price = 100, type = Question.Type.Simple,
+        contents = listOf(Content.Text("SECRET QUESTION")),
+        answer = Answer.Simple(right = listOf("SECRET ANSWER"), wrong = emptyList()),
+    ) }
+    return GameEngine(Package(name = "SECRET PACK", logo = "SECRET PATH", tags = emptyList(), author = "", rounds = listOf(
+        Round("Round 1", RoundType.Simple, listOf(Theme("Theme <img src=x>", questions))),
+    ))).also {
+        it.process(PlayerJoined("Alice"))
+        it.process(PlayerJoined("Bob"))
+    }
+}
+
+internal fun GameEngine.choose() {
+    process(StartGame)
+    process(SelectActivePlayer(state.players.first().id))
+}

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SICK Buzzer</title>
+  <link rel="stylesheet" href="/phone.css">
+  <script src="/phone.js" defer></script>
+</head>
+<body>
+  <main id="join-section">
+    <h1>SICK</h1>
+    <p>Enter your name to join the game.</p>
+    <form id="join-form" action="/join" method="post">
+      <label for="name-input">Your name</label>
+      <input id="name-input" name="name" type="text" maxlength="30" autocomplete="off" required>
+      <button id="join-btn" type="submit">JOIN</button>
+    </form>
+    <p id="join-error" role="alert"></p>
+  </main>
+  <div id="game" hidden>
+    <header><span id="greeting"></span><span id="connection" role="status"></span></header>
+    <p id="round"></p>
+    <p id="status" role="status"></p>
+    <p id="result" role="status"></p>
+    <section id="board" aria-label="Choose a question" hidden></section>
+    <div id="question-controls">
+      <button id="skip" type="button">SKIP</button>
+      <button id="buzz" type="button">BUZZ!</button>
+    </div>
+  </div>
+</body>
+</html>

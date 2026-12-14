@@ -1,0 +1,220 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { resolve } = require('node:path');
+const vm = require('node:vm');
+const script = readFileSync(resolve(__dirname, '../../main/resources/phone/phone.js'), 'utf8');
+
+// Small DOM/socket harness runs the shipped client without a frontend toolchain.
+async function phone() {
+  const elements = new Map(), sockets = [], timers = new Map();
+  let now = 0, timerId = 0;
+  class Element {
+    constructor(tag = 'div') { this.tag = tag; this.children = []; this.events = {}; this.dataset = {}; this.disabled = false; this.hidden = false; this.value = ''; this.textContent = ''; }
+    addEventListener(type, fn) { this.events[type] = fn; }
+    setAttribute(name, value) { this[name] = value; }
+    append(...children) { this.children.push(...children); }
+    replaceChildren(...children) { this.children = children; }
+    querySelectorAll(tag) { return this.children.flatMap(child => [...(child.tag === tag ? [child] : []), ...child.querySelectorAll(tag)]); }
+    click() { if (!this.disabled) return this.events.click?.(); }
+    focus() { document.activeElement = this; }
+    set innerHTML(_) { throw new Error('Untrusted text must not be interpreted as HTML'); }
+  }
+  const document = {
+    visibilityState: 'visible', events: {}, activeElement: null,
+    getElementById(id) { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); },
+    createElement(tag) { return new Element(tag); },
+    addEventListener(type, fn) { this.events[type] = fn; }
+  };
+  class WebSocket {
+    static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
+    constructor(url) { this.url = url; this.readyState = 0; this.sent = []; sockets.push(this); }
+    send(json) { assert.equal(this.readyState, 1); this.sent.push(JSON.parse(json)); }
+    open() { this.readyState = 1; this.onopen(); }
+    receive(message) { this.onmessage({ data: JSON.stringify(message) }); }
+    close() {
+      if (this.readyState >= WebSocket.CLOSING) return;
+      this.readyState = WebSocket.CLOSING;
+      if (!this.stallClose) this.finishClose();
+    }
+    finishClose() { this.readyState = WebSocket.CLOSED; this.onclose?.(); }
+  }
+  const context = {
+    document, navigator: {}, WebSocket, location: { protocol: 'http:', host: 'localhost:8080' }, URLSearchParams,
+    fetch: async () => ({ ok: true, json: async () => ({ playerId: 'alice-id' }) }),
+    setTimeout(fn, delay) { const id = ++timerId; timers.set(id, { at: now + delay, fn }); return id; },
+    clearTimeout(id) { timers.delete(id); }
+  };
+  vm.runInNewContext(script, context);
+  const el = id => document.getElementById(id);
+  el('name-input').value = 'Alice';
+  await el('join-form').events.submit({ preventDefault() {} });
+  const ready = (ws = sockets.at(-1), view = snapshot()) => { ws.open(); ws.receive({ type: 'ready', version: 1 }); ws.receive({ type: 'state', view }); return ws; };
+  function advance(ms) {
+    const until = now + ms;
+    for (;;) {
+      const next = [...timers.entries()].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+      if (!next) break;
+      now = next[1].at; timers.delete(next[0]); next[1].fn();
+    }
+    now = until;
+  }
+  return { el, ready, sockets, advance, document, buttons: () => el('board').querySelectorAll('button') };
+}
+function snapshot(overrides = {}) {
+  return {
+    revision: 5, phase: 'ChoosingQuestion', round: 'Round 1', chooser: 'Alice',
+    player: { id: 'alice-id', name: 'Alice', score: 0, role: 'chooser' },
+    status: 'Choose a question', actions: { buzz: false, skip: false, select: true },
+    board: { selectionTurn: 1, themes: [{ name: '<img src=x onerror=alert(1)> long theme', questions: [
+      { id: 'q1', price: 100, played: false }, { id: 'q2', price: 200, played: true }
+    ] }] }, ...overrides
+  };
+}
+
+test('fresh identification is required; board text is safe and focus survives unrelated snapshots', async () => {
+  const p = await phone();
+  assert.equal(p.el('buzz').disabled, true);
+  const ws = p.ready();
+  assert.deepEqual(ws.sent[0], { type: 'identify', version: 1, playerId: 'alice-id' });
+  const first = p.buttons()[0]; first.focus();
+  assert.equal(p.buttons()[1].disabled, true);
+  assert.equal(p.el('board').children[0].children[0].textContent, snapshot().board.themes[0].name);
+  ws.receive({ type: 'state', view: snapshot({ revision: 6, player: { name: '<script>bad</script>', score: 10 } }) });
+  assert.equal(p.buttons()[0], first);
+  assert.equal(p.document.activeElement, first);
+  assert.equal(p.el('greeting').textContent, '<script>bad</script> · 10');
+});
+
+test('rapid selection sends once; snapshots do not discard pending commands; rejection releases controls', async () => {
+  const p = await phone(), ws = p.ready();
+  p.buttons()[0].click(); p.buttons()[0].click();
+  assert.equal(ws.sent.length, 2);
+  assert.deepEqual(ws.sent[1], { type: 'select', requestId: 1, questionId: 'q1', selectionTurn: 1 });
+  ws.receive({ type: 'state', view: snapshot({ revision: 6 }) });
+  assert.equal(p.buttons()[0].disabled, true);
+  ws.receive({ type: 'result', requestId: 1, revision: 6, outcome: 'rejected', message: 'Stale turn' });
+  assert.equal(p.buttons()[0].disabled, false);
+  assert.equal(p.el('result').textContent, 'Stale turn');
+});
+
+test('accepted selection keeps the entire turn disabled until the board changes', async () => {
+  const p = await phone(), ws = p.ready();
+  p.buttons()[0].click();
+  ws.receive({ type: 'result', requestId: 1, revision: 7, outcome: 'accepted' });
+  assert.equal(p.buttons()[0].disabled, true);
+  ws.receive({ type: 'state', view: snapshot({ revision: 6 }) });
+  p.buttons()[0].click();
+  assert.equal(ws.sent.length, 2);
+  assert.equal(p.el('result').textContent, 'Question selected');
+  ws.receive({ type: 'state', view: snapshot({ revision: 7, board: null, phase: 'RevealingQuestion' }) });
+  assert.equal(p.el('question-controls').hidden, false);
+  ws.receive({ type: 'state', view: snapshot({ revision: 12, board: { ...snapshot().board, selectionTurn: 2 } }) });
+  p.buttons()[0].click();
+  assert.equal(ws.sent[2].selectionTurn, 2);
+});
+
+test('out of order snapshots and results cannot overwrite current UI or leave pending controls disabled', async () => {
+  const p = await phone(), ws = p.ready();
+  p.buttons()[0].click();
+  ws.receive({ type: 'state', view: snapshot({ revision: 10, board: null, phase: 'ShowingQuestion', status: 'Buzz to answer' }) });
+  ws.receive({ type: 'result', requestId: 1, revision: 6, outcome: 'accepted' });
+  ws.receive({ type: 'state', view: snapshot({ revision: 8 }) });
+  assert.equal(p.el('board').hidden, true);
+  assert.equal(p.el('question-controls').hidden, false);
+  assert.equal(p.el('status').textContent, 'Buzz to answer');
+  assert.equal(p.el('result').textContent, '');
+  ws.receive({ type: 'state', view: snapshot({ revision: 11, board: { ...snapshot().board, selectionTurn: 2 } }) });
+  assert.equal(p.buttons()[0].disabled, false);
+});
+
+test('disconnect discards commands and reconnect sends only identification until a fresh snapshot', async () => {
+  const p = await phone(), first = p.ready();
+  p.buttons()[0].click(); first.close();
+  assert.equal(p.el('join-section').hidden, true);
+  assert.equal(p.buttons()[0].disabled, true);
+  p.el('buzz').click();
+  p.advance(1000);
+  const second = p.sockets.at(-1); second.open();
+  assert.deepEqual(second.sent, [{ type: 'identify', version: 1, playerId: 'alice-id' }]);
+  second.receive({ type: 'ready', version: 1 });
+  assert.equal(p.buttons()[0].disabled, true);
+  second.receive({ type: 'state', view: snapshot({ revision: 6 }) });
+  assert.equal(p.buttons()[0].disabled, false);
+  assert.equal(p.el('result').textContent, '');
+  first.receive({ type: 'sessionEnded', reason: 'player_gone' });
+  assert.equal(p.el('join-section').hidden, true);
+});
+
+test('acknowledgement timeout resynchronizes and never replays a Buzz', async () => {
+  const p = await phone(), ws = p.ready(undefined, snapshot({ board: null }));
+  p.el('buzz').click();
+  assert.equal(ws.sent[1].type, 'buzz');
+  p.advance(5000);
+  assert.equal(ws.readyState, 3);
+  p.advance(1000);
+  const next = p.sockets.at(-1);
+  p.ready(next, snapshot({ board: null, phase: 'PlayerAnswering' }));
+  assert.equal(next.sent.length, 1);
+  assert.equal(p.el('buzz').disabled, false);
+});
+
+test('a stalled close cannot delay recovery after a command timeout or affect the new socket', async () => {
+  const p = await phone(), first = p.ready(undefined, snapshot({ board: null }));
+  first.stallClose = true;
+  p.el('buzz').click();
+  p.advance(5000);
+  assert.equal(first.readyState, 2);
+  assert.equal(p.el('connection').textContent, 'Reconnecting…');
+  assert.equal(p.el('skip').disabled, true);
+  p.advance(500);
+  assert.equal(p.sockets.length, 2);
+  const next = p.ready(undefined, snapshot({ board: null, revision: 6 }));
+  assert.deepEqual(next.sent.map(command => command.type), ['identify']);
+  p.el('buzz').click();
+  first.receive({ type: 'result', requestId: 1, revision: 7, outcome: 'accepted' });
+  first.finishClose();
+  p.advance(1000);
+  assert.equal(p.sockets.length, 2);
+  assert.equal(p.el('connection').textContent, 'Connected');
+  assert.equal(p.el('buzz').disabled, true);
+  next.receive({ type: 'result', requestId: 1, revision: 7, outcome: 'accepted' });
+  assert.equal(p.el('buzz').disabled, false);
+});
+
+test('identification timeout reconnects without waiting for close or trusting late messages', async () => {
+  const p = await phone(), first = p.sockets[0];
+  first.stallClose = true;
+  first.open();
+  p.advance(10000);
+  assert.equal(first.readyState, 2);
+  first.receive({ type: 'sessionEnded', reason: 'player_gone' });
+  p.advance(500);
+  assert.equal(p.sockets.length, 2);
+  assert.equal(p.el('join-section').hidden, true);
+  p.ready();
+  assert.equal(p.buttons()[0].disabled, false);
+});
+
+test('Buzz remains immediate for Late Buzzes and reopening before the enabling snapshot', async () => {
+  const p = await phone(), ws = p.ready(undefined, snapshot({ board: null, phase: 'PlayerAnswering', paused: true }));
+  assert.equal(p.el('buzz').disabled, false);
+  p.el('buzz').click();
+  ws.receive({ type: 'result', requestId: 1, revision: 5, outcome: 'late_buzz' });
+  assert.equal(p.el('result').textContent, 'Late Buzz recorded');
+  assert.equal(p.el('buzz').disabled, false);
+  ws.receive({ type: 'state', view: snapshot({ revision: 6, board: null, status: 'New Buzz Window' }) });
+  assert.equal(p.el('result').textContent, '');
+  p.el('buzz').click();
+  assert.equal(ws.sent[2].requestId, 2);
+});
+
+test('confirmed removal returns to joining and cancels reconnection', async () => {
+  const p = await phone(), ws = p.ready();
+  ws.receive({ type: 'sessionEnded', reason: 'session_replaced' });
+  assert.equal(p.el('join-section').hidden, false);
+  assert.equal(p.el('game').hidden, true);
+  assert.match(p.el('join-error').textContent, /Join again/);
+  p.advance(30000);
+  assert.equal(p.sockets.length, 1);
+});

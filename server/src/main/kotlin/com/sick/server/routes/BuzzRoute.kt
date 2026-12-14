@@ -1,5 +1,6 @@
 package com.sick.server.routes
 
+import com.sick.server.phone.dispatchPhoneCommand
 import com.sick.engine.GameEngine
 import com.sick.event.PlayerBuzzed
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -32,21 +33,12 @@ fun Application.installBuzzRoute(engine: GameEngine, buzzAllowed: () -> Boolean)
             }
 
             logger.info { "/buzz playerId=$playerId" }
-            engine.process(PlayerBuzzed(playerId)).fold(
-                ifLeft = { error ->
-                    logger.warn { "/buzz playerId=$playerId rejected: ${error.message}" }
-                    call.respond(error.httpStatus(), error.message)
-                },
-                ifRight = { state ->
-                    if (state.answeringPlayerId == playerId) {
-                        logger.info { "/buzz playerId=$playerId OK" }
-                        call.respond(HttpStatusCode.OK)
-                    } else {
-                        logger.info { "/buzz playerId=$playerId late buzz recorded" }
-                        call.respond(HttpStatusCode.Conflict, "Too slow")
-                    }
-                },
-            )
+            val (result, error) = dispatchPhoneCommand(engine, PlayerBuzzed(playerId))
+            when {
+                error != null -> call.respond(error.httpStatus(), error.message)
+                result.outcome == "late_buzz" -> call.respond(HttpStatusCode.Conflict, "Too slow")
+                else -> call.respond(HttpStatusCode.OK)
+            }
         }
     }
 }

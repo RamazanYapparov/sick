@@ -33,11 +33,14 @@ class PageRouteTest {
     }
 
     @Test
-    fun `GET slash HTML contains buzz endpoint reference`() = testApplication {
+    fun `phone assets are served locally with WebSocket commands`() = testApplication {
         application { installPageRoute() }
 
-        val body = client.get("/").bodyAsText()
-
-        assertTrue(body.contains("/buzz"))
+        assertTrue(client.get("/").bodyAsText().contains("/phone.js"))
+        val script = client.get("/phone.js")
+        assertEquals(HttpStatusCode.OK, script.status)
+        assertTrue(script.bodyAsText().contains("/ws"))
+        assertTrue(script.bodyAsText().contains("sendCommand('buzz')"))
+        assertEquals(HttpStatusCode.OK, client.get("/phone.css").status)
     }
 }

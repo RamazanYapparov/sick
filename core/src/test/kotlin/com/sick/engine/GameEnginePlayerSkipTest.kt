@@ -101,6 +101,22 @@ class GameEnginePlayerSkipTest {
     }
 
     @Test
+    fun `a paused question keeps its votes and rejects the final Skip until resume`() {
+        val (engine, alice, bob) = engineWithTwoPlayers()
+        engine.advanceToShowingQuestion(alice.id, QUESTION_IDS[0][0])
+        engine.process(PlayerSkipped(alice.id))
+        engine.process(PauseTimer)
+        val paused = engine.snapshot()
+
+        assertIs<GameError.InvalidEvent>(engine.process(PlayerSkipped(bob.id)).leftOrNull())
+        assertEquals(paused, engine.snapshot())
+
+        engine.process(ResumeTimer)
+        assertTrue(engine.process(PlayerSkipped(bob.id)).isRight())
+        assertEquals(GamePhase.ShowingAnswer, engine.phase)
+    }
+
+    @Test
     fun `last eligible player vote triggers auto-skip`() {
         val (engine, alice, bob) = engineWithTwoPlayers()
         engine.advanceToShowingQuestion(alice.id, QUESTION_IDS[0][0])

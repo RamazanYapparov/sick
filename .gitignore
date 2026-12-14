@@ -18,3 +18,4 @@ captures
 **/xcshareddata/WorkspaceSettings.xcsettings
 .worktrees/
 composeApp/logs/
+hs_err_pid*.log

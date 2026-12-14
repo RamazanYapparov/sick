@@ -1,5 +1,6 @@
 package com.sick.server.routes
 
+import com.sick.server.phone.dispatchPhoneCommand
 import com.sick.engine.GameEngine
 import com.sick.event.PlayerSkipped
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -32,16 +33,12 @@ fun Application.installSkipRoute(engine: GameEngine, buzzAllowed: () -> Boolean)
             }
 
             logger.info { "/skip playerId=$playerId" }
-            engine.process(PlayerSkipped(playerId)).fold(
-                ifLeft = { error ->
-                    logger.warn { "/skip playerId=$playerId rejected: ${error.message}" }
-                    call.respond(error.httpStatus(), error.message)
-                },
-                ifRight = {
-                    logger.info { "/skip playerId=$playerId OK" }
-                    call.respond(HttpStatusCode.OK)
-                },
-            )
+            val (result, error) = dispatchPhoneCommand(engine, PlayerSkipped(playerId))
+            when {
+                error != null -> call.respond(error.httpStatus(), error.message)
+                result.outcome == "late_buzz" -> call.respond(HttpStatusCode.Conflict, "Too slow")
+                else -> call.respond(HttpStatusCode.OK)
+            }
         }
     }
 }

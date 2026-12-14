@@ -8,6 +8,7 @@ import com.sick.event.HostRejected
 import com.sick.event.PauseTimer
 import com.sick.event.PlayerBuzzed
 import com.sick.event.PlayerJoined
+import com.sick.event.PlayerSelectedQuestion
 import com.sick.event.QuestionSelected
 import com.sick.event.ResumeTimer
 import com.sick.event.SelectActivePlayer
@@ -35,6 +36,39 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class QuestionPlaybackTest {
+
+    @Test
+    fun `mobile selection uses normal reveal media timer and audience transitions`() = runTest {
+        val question = question(Content.Text("Question"), audio("a"))
+        val game = Game(this, question)
+        assertTrue(game.engine.process(PlayerSelectedQuestion(game.players[0], question.id, game.engine.state.selectionTurn)).isRight())
+        assertEquals(GamePhase.RevealingQuestion, game.engine.phase)
+        assertTrue(game.playback.view.items.isEmpty())
+        advanceTimeBy(2_999)
+        runCurrent()
+        assertEquals(GamePhase.RevealingQuestion, game.engine.phase)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(GamePhase.ShowingQuestion, game.engine.phase)
+        val (host, shared) = app.state.audienceViews(game.engine.state, game.engine.phase, game.playback.view, "http://test", false)
+        val hostQuestion = host.panel as app.state.Panel.Question
+        val sharedQuestion = shared.panel as app.state.Panel.Question
+        assertEquals(hostQuestion.items, sharedQuestion.items)
+        assertEquals(hostQuestion.timer, sharedQuestion.timer)
+        assertFalse(hostQuestion.ownsSound)
+        assertTrue(sharedQuestion.ownsSound)
+        val slot = assertNotNull(game.playback.view.media)
+        advanceSeconds(10)
+        assertEquals(30, game.engine.state.timerRemaining)
+        game.playback.onMediaEnded(slot.generation, slot.index)
+        advanceSeconds(1)
+        assertEquals(29, game.engine.state.timerRemaining)
+        game.engine.process(PlayerBuzzed(game.players[1]))
+        game.engine.process(HostAccepted())
+        assertEquals(game.players[1], game.engine.state.activePlayerId)
+        advanceSeconds(4)
+        assertEquals(GamePhase.ChoosingQuestion, game.engine.phase)
+    }
 
     @Test
     fun `question media holds the timer until it ends`() = runTest {

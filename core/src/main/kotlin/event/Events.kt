@@ -14,6 +14,7 @@ data object StartGame : GameEvent
 // Player/question selection
 data class SelectActivePlayer(val playerId: UUID) : GameEvent
 data class QuestionSelected(val questionId: UUID) : GameEvent
+data class PlayerSelectedQuestion(val playerId: UUID, val questionId: UUID, val selectionTurn: Long) : GameEvent
 data object QuestionRevealed : GameEvent
 
 // During question display

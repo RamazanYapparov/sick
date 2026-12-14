@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -23,19 +22,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.UUID
 
-/** A board without [onQuestionClick] is read-only; the completed-themes toggle shows only with [onShowCompletedToggle]. */
+/** The host’s interactive question board. */
 @Composable
 internal fun QuestionBoard(
     board: BoardView,
-    onQuestionClick: ((UUID) -> Unit)? = null,
-    onShowCompletedToggle: (() -> Unit)? = null,
-    fillHeight: Boolean = false,
+    onQuestionClick: (UUID) -> Unit,
+    onShowCompletedToggle: () -> Unit,
 ) {
-    Column(
-        modifier = if (fillHeight) Modifier.fillMaxSize() else Modifier,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (board.hasCompletedThemes && onShowCompletedToggle != null) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (board.hasCompletedThemes) {
             Button(
                 onClick = onShowCompletedToggle,
                 colors = ButtonDefaults.buttonColors(
@@ -48,17 +43,11 @@ internal fun QuestionBoard(
         }
         board.themes.forEach { theme ->
             Card(
-                modifier = if (fillHeight) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth(),
                 backgroundColor = Palette.ThemeCardBg,
                 shape = RoundedCornerShape(16.dp),
             ) {
-                Column(
-                    modifier = if (fillHeight)
-                        Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp)
-                    else
-                        Modifier.fillMaxWidth().padding(12.dp),
-                    verticalArrangement = if (fillHeight) Arrangement.SpaceBetween else Arrangement.Top,
-                ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                     Text(
                         theme.name,
                         fontWeight = FontWeight.Bold,
@@ -66,18 +55,17 @@ internal fun QuestionBoard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (!fillHeight) Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         theme.questions.forEach { question ->
-                            val questionEnabled = onQuestionClick != null && !question.played
                             Button(
                                 modifier = Modifier.weight(1f),
-                                onClick = { onQuestionClick?.invoke(question.id) },
-                                enabled = questionEnabled,
+                                onClick = { onQuestionClick(question.id) },
+                                enabled = !question.played,
                                 colors = ButtonDefaults.buttonColors(
-                                    backgroundColor = if (question.played) Palette.QuestionButtonColor else Palette.AccentBlue,
+                                    backgroundColor = Palette.AccentBlue,
                                     contentColor = Color.White,
-                                    disabledBackgroundColor = if (question.played) Palette.QuestionButtonDisabled else Palette.AccentBlue,
+                                    disabledBackgroundColor = Palette.QuestionButtonDisabled,
                                 ),
                             ) {
                                 Text(question.price.toString())

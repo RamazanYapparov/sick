@@ -19,7 +19,11 @@ data class SharedDisplayView(
     val header: String,
     val panel: Panel,
     val players: List<PlayerView>,
+    val chooserTurn: ChooserTurn?,
 )
+
+/** Present only while the Chooser can pick on their phone, even on consecutive turns by the same player. */
+data class ChooserTurn(val selectionTurn: Long, val name: String)
 
 data class HostView(
     val packName: String,
@@ -195,6 +199,9 @@ fun audienceViews(
             header = state.currentRound?.let { "Round ${state.currentRoundIndex + 1} / ${state.pack.rounds.size}" } ?: "Lobby",
             panel = sharedDisplayPanel,
             players = players,
+            chooserTurn = if (phase == GamePhase.ChoosingQuestion) {
+                players.firstOrNull { it.isChooser }?.let { ChooserTurn(state.selectionTurn, it.name) }
+            } else null,
         ),
     )
 }

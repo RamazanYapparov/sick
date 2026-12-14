@@ -4,6 +4,7 @@ import app.state.AudioPlaybackState
 import app.state.BoardView
 import app.state.SharedDisplayView
 import app.state.Panel
+import app.ui.components.ChooserOverlay
 import app.ui.components.FittedCardText
 import app.ui.components.PlayerCards
 import app.ui.components.QrCode
@@ -29,6 +30,7 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Surface
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -56,6 +58,9 @@ internal fun SharedDisplayScreen(
                 PanelContent(view.panel, audioPlayback, onMediaEnded)
             }
             PlayerCards(view.players)
+        }
+        view.chooserTurn?.let { turn ->
+            key(turn.selectionTurn) { ChooserOverlay(turn.name) }
         }
     }
 }

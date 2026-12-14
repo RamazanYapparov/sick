@@ -5,12 +5,16 @@ import app.session.PlaybackView
 import app.session.QuestionPlayback
 import kotlinx.coroutines.test.TestScope
 import com.sick.engine.GameEngine
+import com.sick.event.AdjustPlayerScore
 import com.sick.event.AnswerShown
 import com.sick.event.GameEvent
+import com.sick.event.HostAccepted
 import com.sick.event.HostRejected
 import com.sick.event.PauseTimer
 import com.sick.event.PlayerBuzzed
 import com.sick.event.PlayerJoined
+import com.sick.event.PlayerLeft
+import com.sick.event.PlayerSelectedQuestion
 import com.sick.event.PlayerSkipped
 import com.sick.event.QuestionRevealed
 import com.sick.event.QuestionSelected
@@ -45,6 +49,52 @@ class AudienceViewsTest {
         table.start()
         assertIs<Panel.Board>(table.views().sharedDisplay.panel)
         assertEquals(Panel.Empty, table.views().host.panel)
+    }
+
+    @Test
+    fun `each phone selection turn announces the Chooser once even when the same player chooses again`() {
+        val first = simple()
+        val last = simple()
+        val table = Table(Theme("T", listOf(first, last)))
+        val alice = table.players.single()
+        table.go(StartGame)
+        assertNull(table.views().sharedDisplay.chooserTurn)
+        table.go(SelectActivePlayer(alice))
+        assertEquals(ChooserTurn(1, "Alice"), table.views().sharedDisplay.chooserTurn)
+        table.go(AdjustPlayerScore(alice, 50))
+        assertEquals(ChooserTurn(1, "Alice"), table.views(showCompleted = true).sharedDisplay.chooserTurn)
+
+        table.go(PlayerSelectedQuestion(alice, first.id, 1))
+        assertNull(table.views().sharedDisplay.chooserTurn)
+        table.go(SkipQuestion)
+        assertNull(table.views().sharedDisplay.chooserTurn)
+        table.go(AnswerShown)
+        assertEquals(ChooserTurn(2, "Alice"), table.views().sharedDisplay.chooserTurn)
+
+        table.go(QuestionSelected(last.id))
+        assertNull(table.views().sharedDisplay.chooserTurn)
+        table.go(SkipQuestion)
+        table.go(AnswerShown)
+        assertNull(table.views().sharedDisplay.chooserTurn)
+    }
+
+    @Test
+    fun `a new Chooser is announced only when the board opens or the host replaces a removed Chooser`() {
+        val question = simple()
+        val table = Table(pack(Theme("T", listOf(question, simple()))), "Alice", "Bob").start()
+        val (alice, bob) = table.players
+        table.go(QuestionSelected(question.id))
+        table.go(QuestionRevealed)
+        table.go(PlayerBuzzed(bob))
+        table.go(HostAccepted())
+        assertNull(table.views().sharedDisplay.chooserTurn)
+        table.go(AnswerShown)
+        assertEquals(ChooserTurn(2, "Bob"), table.views().sharedDisplay.chooserTurn)
+
+        table.go(PlayerLeft(bob))
+        assertNull(table.views().sharedDisplay.chooserTurn)
+        table.go(SelectActivePlayer(alice))
+        assertEquals(ChooserTurn(3, "Alice"), table.views().sharedDisplay.chooserTurn)
     }
 
     @Test

@@ -117,11 +117,11 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
                     Text("Continue")
                 }
             }
-            HostControls.RoundEnd -> {
+            is HostControls.RoundEnd -> {
                 Text("Round complete.")
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = controller::nextRound) {
-                    Text("Next Round")
+                    Text(if (controls.lastRound) "Finish Game" else "Next Round")
                 }
             }
             HostControls.GameOver -> {

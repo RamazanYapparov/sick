@@ -220,12 +220,14 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
             }
 
             is PlayerSkipped -> {
-                ensureKnownPlayer(event.playerId).bind()
                 ensure(event.playerId !in _state.failedBuzzPlayerIds) { GameError.InvalidEvent(event, _phase) }
                 ensure(event.playerId !in _state.skipVotePlayerIds) { GameError.InvalidEvent(event, _phase) }
-                val newSkipVotes = _state.skipVotePlayerIds + event.playerId
-                if (_state.copy(skipVotePlayerIds = newSkipVotes).allPlayersAccountedFor()) {
-                    _state.copy(
+                val voted = _state.updatePlayer(event.playerId) { player ->
+                    player.copy(stats = player.stats.copy(skipVotes = player.stats.skipVotes + 1))
+                }.mapLeft { GameError.PlayerError(it) }.bind()
+                    .copy(skipVotePlayerIds = _state.skipVotePlayerIds + event.playerId)
+                if (voted.allPlayersAccountedFor()) {
+                    voted.copy(
                         skipVotePlayerIds = emptySet(),
                         failedBuzzPlayerIds = emptySet(),
                         answeringPlayerId = null,
@@ -233,7 +235,7 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
                         isTimerPaused = false,
                     )
                 } else {
-                    _state.copy(skipVotePlayerIds = newSkipVotes)
+                    voted
                 }
             }
 
@@ -271,9 +273,11 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
             is HostAccepted -> {
                 val playerId = ensureNotNull(_state.answeringPlayerId) { GameError.InvalidEvent(event, _phase) }
                 val question  = ensureNotNull(_state.currentQuestion)  { GameError.InvalidEvent(event, _phase) }
-                _state.updatePlayerScore(playerId) { it.addScore(question.price, event.multiplier) }
-                    .mapLeft { GameError.PlayerError(it) }
-                    .bind()
+                _state.updatePlayer(playerId) { player ->
+                    player.addScore(question.price, event.multiplier).copy(
+                        stats = player.stats.recordAnswer(isCorrect = true, _state.buzzes.first().reactionMillis),
+                    )
+                }.mapLeft { GameError.PlayerError(it) }.bind()
                     .copy(
                         activePlayerId = playerId,
                         answeringPlayerId = null,
@@ -309,7 +313,7 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
                 )
             }
 
-            is AdjustPlayerScore -> _state.updatePlayerScore(event.playerId) { player ->
+            is AdjustPlayerScore -> _state.updatePlayer(event.playerId) { player ->
                 player.copy(score = player.score + event.delta)
             }.mapLeft { GameError.PlayerError(it) }.bind()
 
@@ -337,9 +341,11 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
         val newFailedIds = _state.failedBuzzPlayerIds + pid
         val allAccounted = _state.copy(failedBuzzPlayerIds = newFailedIds).allPlayersAccountedFor()
         val afterDeduction = if (penalize) {
-            _state.updatePlayerScore(pid) { it.subtractScore(question.price) }
-                .mapLeft { GameError.PlayerError(it) }
-                .bind()
+            _state.updatePlayer(pid) { player ->
+                player.subtractScore(question.price).copy(
+                    stats = player.stats.recordAnswer(isCorrect = false, _state.buzzes.first().reactionMillis),
+                )
+            }.mapLeft { GameError.PlayerError(it) }.bind()
         } else {
             _state
         }

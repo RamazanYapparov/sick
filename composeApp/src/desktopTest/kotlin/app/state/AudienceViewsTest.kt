@@ -10,6 +10,7 @@ import com.sick.event.AnswerShown
 import com.sick.event.GameEvent
 import com.sick.event.HostAccepted
 import com.sick.event.HostRejected
+import com.sick.event.NextRound
 import com.sick.event.PauseTimer
 import com.sick.event.PlayerBuzzed
 import com.sick.event.PlayerJoined
@@ -20,6 +21,7 @@ import com.sick.event.QuestionRevealed
 import com.sick.event.QuestionSelected
 import com.sick.event.SelectActivePlayer
 import com.sick.event.SkipQuestion
+import com.sick.event.SkipRound
 import com.sick.event.StartGame
 import com.sick.model.Answer
 import com.sick.model.Content
@@ -38,6 +40,78 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AudienceViewsTest {
+
+    @Test
+    fun `the last answer gives way to the same standings in both windows through GameOver`() {
+        val question = simple()
+        val table = Table(question, "Alice", "Bob", "Carol").start()
+        val (alice, bob, carol) = table.players
+        table.go(QuestionSelected(question.id))
+        table.go(QuestionRevealed)
+        table.go(PlayerSkipped(bob))
+        table.go(PlayerBuzzed(alice))
+        table.go(HostRejected)
+        table.go(PlayerBuzzed(carol))
+        table.go(HostAccepted())
+        assertIs<Panel.Answer>(table.views().sharedDisplay.panel)
+        table.go(AnswerShown)
+
+        val end = table.views()
+        val results = assertIs<Panel.FinalStandings>(end.sharedDisplay.panel)
+        assertEquals(results, end.host.panel)
+        assertEquals(HostControls.RoundEnd(lastRound = true), end.host.controls)
+        assertEquals(listOf("Carol", "Bob", "Alice"), results.rows.map { it.name })
+        assertEquals(listOf(100, 0, -100), results.rows.map { it.score })
+        assertEquals(listOf(true, false, false), results.rows.map { it.isWinner })
+        assertEquals(1, results.rows[0].stats.correct)
+        assertEquals(1, results.rows[1].stats.skipVotes)
+        assertEquals(1, results.rows[2].stats.wrong)
+        assertTrue(end.sharedDisplay.players.isEmpty())
+        assertEquals(3, end.host.players.size)
+        assertTrue(end.host.players.none { it.isChooser || it.reactionMillis != null })
+
+        table.go(NextRound)
+        val over = table.views()
+        assertEquals(HostControls.GameOver, over.host.controls)
+        assertEquals(end.sharedDisplay, over.sharedDisplay)
+        assertEquals(results, over.host.panel)
+        assertEquals("Final Standings", over.host.panelTitle)
+        assertEquals(over.host.panelTitle, over.sharedDisplay.header)
+    }
+
+    @Test
+    fun `ties share ranks and winners follow score corrections and removals`() {
+        val table = Table(simple(), "Alice", "Bob", "Carol").start()
+        val (alice, bob, carol) = table.players
+        table.go(SkipRound)
+        table.go(NextRound)
+        fun standings() = assertIs<Panel.FinalStandings>(table.views().sharedDisplay.panel).rows
+        assertEquals(listOf(1, 1, 1), standings().map { it.rank })
+        table.go(AdjustPlayerScore(alice, -200))
+        table.go(AdjustPlayerScore(bob, -100))
+        table.go(AdjustPlayerScore(carol, -100))
+        assertEquals(listOf(1, 1, 3), standings().map { it.rank })
+        assertEquals(listOf("Bob", "Carol"), standings().filter { it.isWinner }.map { it.name })
+        table.go(AdjustPlayerScore(alice, 150))
+        assertEquals("Alice", standings().single { it.isWinner }.name)
+        table.go(PlayerLeft(alice))
+        assertEquals(listOf(1, 1), standings().map { it.rank })
+    }
+
+    @Test
+    fun `standings are withheld between rounds even if the host skips the round`() {
+        val first = pack(Theme("T", listOf(simple())))
+        val second = pack(Theme("U", listOf(simple())))
+        val table = Table(first.copy(rounds = first.rounds + second.rounds), "Alice").start()
+        table.go(SkipRound)
+        val end = table.views()
+        assertEquals(HostControls.RoundEnd(lastRound = false), end.host.controls)
+        assertIs<Panel.Board>(end.sharedDisplay.panel)
+        assertEquals(Panel.Empty, end.host.panel)
+        table.go(NextRound)
+        table.go(SkipRound)
+        assertTrue(assertIs<Panel.FinalStandings>(table.views().host.panel).rows.single().isWinner)
+    }
 
     @Test
     fun `the Shared Display goes from no pack to lobby to board while the host has no panel`() {

@@ -59,6 +59,7 @@ internal fun PanelContent(
         Panel.NoPack -> NoPackPanel()
         is Panel.Lobby -> LobbyPanel(panel)
         is Panel.Board -> BoardOverview(panel.board)
+        is Panel.FinalStandings -> FinalStandingsPanel(panel)
         is Panel.Revealing -> RevealingPanel(panel)
         is Panel.Question -> QuestionPanel(panel, audioPlayback, onMediaEnded)
         is Panel.Answer -> AnswerPanel(panel, audioPlayback, onMediaEnded)

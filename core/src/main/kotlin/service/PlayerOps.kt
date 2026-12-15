@@ -31,7 +31,7 @@ fun GameState.renamePlayer(playerId: UUID, newName: String): Either<PlayerError,
     copy(players = players.map { if (it.id == playerId) it.copy(name = newName) else it })
 }
 
-fun GameState.updatePlayerScore(playerId: UUID, transform: (Player) -> Player): Either<PlayerError, GameState> = either {
+fun GameState.updatePlayer(playerId: UUID, transform: (Player) -> Player): Either<PlayerError, GameState> = either {
     ensure(players.any { it.id == playerId }) { PlayerError.NotFound(playerId) }
     copy(players = players.map { if (it.id == playerId) transform(it) else it })
 }

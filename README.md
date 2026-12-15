@@ -51,6 +51,19 @@ The app starts:
    - adjust scores manually
    - advance to the next round
 
+## Final standings
+
+After the last round, both windows show players ranked by score. Tied players
+share a place and every first-place player gets a trophy. The host can still
+adjust scores and the standings update immediately. Click `Finish Game` to
+mark the pack as finished and keep the standings on screen until the next game.
+
+Accuracy is the share of judged answers that were correct. Running out of
+answer time counts as wrong. Skips count each player's votes to skip a question.
+Average Reaction Time runs from the opening of the Buzz Window to the Buzz
+that gave the player a judged answer, including a Host Pick. Late Buzzes and
+answers dismissed with `Skip Answer` do not affect either average.
+
 ## Playing on phones
 
 Join by name on the host's address (or scan the QR code on the Shared Display).

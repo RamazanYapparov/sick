@@ -53,11 +53,15 @@ internal fun SharedDisplayScreen(
             modifier = Modifier.fillMaxSize().padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Text(view.header, fontSize = 22.sp, color = Palette.AccentGold)
+            if (view.panel is Panel.FinalStandings) {
+                Text(view.header, fontSize = 36.sp, fontWeight = FontWeight.Bold, color = Palette.ThemeOnBackground)
+            } else {
+                Text(view.header, fontSize = 22.sp, color = Palette.AccentGold)
+            }
             Box(modifier = Modifier.weight(1f)) {
                 PanelContent(view.panel, audioPlayback, onMediaEnded)
             }
-            PlayerCards(view.players)
+            if (view.players.isNotEmpty()) PlayerCards(view.players)
         }
         view.chooserTurn?.let { turn ->
             key(turn.selectionTurn) { ChooserOverlay(turn.name) }

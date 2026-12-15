@@ -29,7 +29,12 @@ sealed class GameError(val message: String) {
  * [clock] is a monotonic nanosecond source used only to measure Reaction Time
  * (see docs/adr/0001-reaction-time-measured-at-host.md); tests inject a fake one.
  */
-class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime) {
+class GameEngine(
+    pack: Package,
+    chooseTheme: (List<Int>) -> Int = { it.random() },
+    private val clock: () -> Long = System::nanoTime,
+) {
+    private val finalRound = FinalRound(chooseTheme)
 
     private val lock = Any()
 
@@ -92,7 +97,9 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
         return@synchronized applyEvent(event).map { newState ->
             val oldState = _state
             val oldPhase = _phase
-            _previousState = oldState
+            _previousState = if (oldState.finalRound != null && newState.finalRound == null) {
+                oldState.copy(finalRound = null)
+            } else oldState
             _previousPhase = oldPhase
             _state = newState
             _phase = nextPhase(event, oldState)
@@ -101,13 +108,15 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
                 selectionTurn = oldState.selectionTurn + if (_phase == GamePhase.ChoosingQuestion && oldPhase != _phase) 1 else 0,
             )
             logger.debug { "process: ${event::class.simpleName} $_previousPhase -> $_phase (${_state.timerRemaining}s)" }
-            notifyListeners(event)
+            notifyListeners(event, oldState)
             _state
         }
     }
 
     private fun validateEventForPhase(event: GameEvent): GameError? {
         val allowed = when (_phase) {
+            is GamePhase.Final -> return if (event is FinalEvent || event is AdjustPlayerScore) null
+                else GameError.InvalidEvent(event, _phase)
             GamePhase.Lobby -> setOf(
                 PlayerJoined::class,
                 PlayerLeft::class,
@@ -166,7 +175,20 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
             is PlayerLeft    -> _state.removePlayer(event.playerId).mapLeft { GameError.PlayerError(it) }.bind()
                 .let { if (it.activePlayerId == event.playerId) it.copy(activePlayerId = null) else it }
             is PlayerRenamed -> _state.renamePlayer(event.playerId, event.newName).mapLeft { GameError.PlayerError(it) }.bind()
-            is StartGame     -> _state
+            is StartGame, is NextRound -> {
+                val index = if (event == StartGame) 0 else _state.currentRoundIndex + 1
+                val entering = _state.copy(
+                    currentRoundIndex = index, currentQuestion = null, answeringPlayerId = null,
+                    buzzWindowOpenedAtNanos = null, buzzes = emptyList(),
+                    failedBuzzPlayerIds = emptySet(), skipVotePlayerIds = emptySet(),
+                    timerRemaining = 0, answerTimerRemaining = 0, isTimerPaused = false,
+                )
+                if (entering.currentRound?.type == RoundType.Final) {
+                    ensure(entering.players.isNotEmpty()) { GameError.InvalidEvent(event, _phase) }
+                    finalRound.enter(entering.copy(activePlayerId = null))
+                } else entering
+            }
+            is FinalEvent -> finalRound.apply(_state, event).bind()
 
             is SelectActivePlayer -> _state.copy(activePlayerId = event.playerId)
 
@@ -316,12 +338,6 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
             is AdjustPlayerScore -> _state.updatePlayer(event.playerId) { player ->
                 player.copy(score = player.score + event.delta)
             }.mapLeft { GameError.PlayerError(it) }.bind()
-
-            is NextRound -> _state.copy(
-                currentRoundIndex = _state.currentRoundIndex + 1,
-                buzzWindowOpenedAtNanos = null,
-                buzzes = emptyList(),
-            )
         }
     }
 
@@ -371,7 +387,9 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
         copy(buzzWindowOpenedAtNanos = clock(), buzzes = emptyList())
 
     private fun nextPhase(event: GameEvent, oldState: GameState): GamePhase = when (event) {
-        is StartGame -> GamePhase.ChoosingPlayer
+        is StartGame, is NextRound -> _state.finalRound?.phase
+            ?: if (_state.isGameOver) GamePhase.GameOver else GamePhase.ChoosingPlayer
+        is FinalEvent -> _state.finalRound?.phase ?: GamePhase.RoundEnd
         is SelectActivePlayer -> GamePhase.ChoosingQuestion
         is QuestionSelected, is PlayerSelectedQuestion -> GamePhase.RevealingQuestion
         is QuestionRevealed -> GamePhase.ShowingQuestion
@@ -394,7 +412,6 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
             _state.isRoundComplete -> GamePhase.RoundEnd
             else -> GamePhase.ChoosingQuestion
         }
-        is NextRound -> if (_state.isGameOver) GamePhase.GameOver else GamePhase.ChoosingPlayer
         // The host picks a new chooser when the current one is removed.
         is PlayerLeft -> if (_phase == GamePhase.ChoosingQuestion && oldState.activePlayerId == event.playerId) GamePhase.ChoosingPlayer else _phase
         // Phase-preserving events: every arm keeps the FSM in `_phase`.
@@ -422,8 +439,8 @@ class GameEngine(pack: Package, private val clock: () -> Long = System::nanoTime
             .flatMap { it.questions }
             .find { it.id == id }
 
-    private fun notifyListeners(event: GameEvent) {
-        val transition = EngineTransition(event, _previousState, _state, _previousPhase, _phase)
+    private fun notifyListeners(event: GameEvent, oldState: GameState) {
+        val transition = EngineTransition(event, oldState, _state, _previousPhase, _phase)
         listeners.forEach { it(transition) }
     }
 }

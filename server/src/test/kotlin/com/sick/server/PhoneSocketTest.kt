@@ -39,6 +39,64 @@ private class PhonePeer(private val socket: WebSocketSession) {
 }
 
 class PhoneSocketTest {
+    @Test fun `private final actions survive reconnect without leaking drafts or accepting another tab's stale edits`() = testApplication {
+        val pack = phoneEngine().state.pack
+        val round = pack.rounds.single()
+        val engine = com.sick.engine.GameEngine(pack.copy(rounds = listOf(
+            round.copy(type = com.sick.model.RoundType.Final, themes = List(2) { round.themes.single() })
+        )))
+        engine.process(PlayerJoined("Alice"))
+        engine.process(PlayerJoined("Bob"))
+        val (alice, bob) = engine.state.players.map { it.id }
+        engine.process(AdjustPlayerScore(alice, 50))
+        engine.process(StartGame)
+        application { installPhoneSocketRoute(engine) }
+        val wsClient = createClient { install(WebSockets) }
+        fun step() = engine.state.finalRound!!.step.toString()
+        wsClient.webSocket("/ws") {
+            val phone = PhonePeer(this)
+            val view = phone.identify(alice)
+            assertEquals(2, view["finalRound"]["themes"].size())
+            val remove = mapOf("step" to step(), "themeId" to 1)
+            assertEquals("accepted", phone.command("removeTheme", 1, remove)["outcome"].asText())
+            assertEquals("rejected", phone.command("removeTheme", 2, remove)["outcome"].asText())
+            val betting = phone.await("state") { it["view"]["phase"].asText() == "FinalBetting" }["view"]
+            assertEquals(50, betting["finalRound"]["limit"].asInt())
+            assertFalse(betting.toString().contains("SECRET"))
+            assertEquals("accepted", phone.command("confirmStake", 3, mapOf("step" to step(), "amount" to 47))["outcome"].asText())
+            (3 downTo 1).forEach { engine.process(FinalTick(engine.state.finalRound!!.step, it)) }
+            val fields = mapOf("step" to step(), "version" to 1, "text" to "private text")
+            assertEquals("accepted", phone.command("draft", 4, fields)["outcome"].asText())
+            assertEquals("rejected", phone.command("draft", 5, fields)["outcome"].asText())
+            phone.send(fields + mapOf("type" to "submit", "playerId" to bob, "requestId" to 6))
+            assertEquals("malformed_message", phone.await("result")["reason"].asText())
+            close()
+        }
+        wsClient.webSocket("/ws") {
+            val view = PhonePeer(this).identify(bob)
+            assertFalse(view.toString().contains("private text"))
+            assertFalse(view.toString().contains("SECRET"))
+            assertEquals("", view["finalRound"]["draft"].asText())
+            assertTrue(view["finalRound"]["limit"].isNull)
+            assertFalse(view["finalRound"].has("stakes"))
+            close()
+        }
+        wsClient.webSocket("/ws") {
+            val phone = PhonePeer(this)
+            val restored = phone.identify(alice)["finalRound"]
+            assertEquals("private text", restored["draft"].asText())
+            assertEquals(1, restored["version"].asInt())
+            val submit = mapOf("step" to step(), "version" to 2, "text" to "new text")
+            assertEquals("accepted", phone.command("submit", 1, submit)["outcome"].asText())
+            val locked = phone.await("state")["view"]
+            assertTrue(locked["finalRound"]["locked"].asBoolean())
+            assertTrue(locked["finalRound"]["draft"].isNull)
+            assertFalse(locked["actions"]["submit"].asBoolean())
+            assertFalse(locked.toString().contains("new text"))
+            close()
+        }
+    }
+
     @Test fun `boards larger than the inbound frame limit still arrive as full snapshots`() = testApplication {
         val fixture = phoneEngine()
         val pack = fixture.state.pack

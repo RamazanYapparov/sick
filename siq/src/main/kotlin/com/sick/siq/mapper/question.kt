@@ -12,13 +12,23 @@ internal class UnplayableQuestion(reason: String) : Exception(reason)
 private fun unplayable(reason: String): Nothing = throw UnplayableQuestion(reason)
 
 /** Throws [UnplayableQuestion] when the question has an unknown type, a media file not in the pack, a malformed URL, or a Point Answer without an image. */
-internal fun XmlQuestion.toDomain(files: PackFiles): Question<*> {
+internal fun XmlQuestion.toDomain(files: PackFiles, final: Boolean): Question<*> {
+    val mappedType = if (final) when (type) {
+        null, "", "simple", "stakeAll", "forAll" -> Question.Type.Simple
+        else -> unplayable("unsupported final question type \"$type\"")
+    } else toQuestionType()
     val contents = toContent(files)
+    if (final && contents.none { it !is Content.Text || it.text.isNotBlank() }) unplayable("empty question")
+    if (right?.answer == null) unplayable("missing answer")
+    val answer = toAnswer(contents, files, final)
+    if (final && answer is Answer.Select && answer.options.none { it.correct }) {
+        unplayable("no correct option")
+    }
     return Question(
         price = price,
-        type = toQuestionType(),
+        type = mappedType,
         contents = contents,
-        answer = toAnswer(contents, files),
+        answer = answer,
     )
 }
 
@@ -40,13 +50,15 @@ private fun XmlNumberSet.toPricingRule() = Question.Type.Secret.PricingRule(
     minimum = minimum, maximum = maximum, step = step
 )
 
-private fun XmlQuestion.toAnswer(contents: List<Content>, files: PackFiles): Answer = when (findParamByName("answerType")?.value) {
+private fun XmlQuestion.toAnswer(contents: List<Content>, files: PackFiles, final: Boolean): Answer = when (findParamByName("answerType")?.value) {
     "select" -> Answer.Select(
         firstParamByName("answerOptions")?.param.orEmpty().map {
+            val label = it.name ?: unplayable("missing option name")
+            val text = it.item?.singleOrNull()?.value ?: unplayable("invalid option")
             Answer.Select.Option(
-                name = it.name,
-                answer = it.item.single().value,
-                correct = right.answer.any { a -> a == it.name || a == it.value }
+                name = label,
+                answer = text,
+                correct = right.answer.any { a -> a == label || a == it.value || (final && a == text) }
             )
         }
     )

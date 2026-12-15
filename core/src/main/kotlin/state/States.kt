@@ -8,6 +8,13 @@ sealed class GamePhase(val name: String) {
     data object ShowingQuestion : GamePhase("ShowingQuestion")
     data object PlayerAnswering : GamePhase("PlayerAnswering")
     data object ShowingAnswer : GamePhase("ShowingAnswer")
+    sealed class Final(name: String) : GamePhase(name)
+    data object FinalThemeElimination : Final("FinalThemeElimination")
+    data object FinalBetting : Final("FinalBetting")
+    data object RevealingFinalQuestion : Final("RevealingFinalQuestion")
+    data object FinalAnswering : Final("FinalAnswering")
+    data object FinalReview : Final("FinalReview")
+    data object ShowingFinalAnswer : Final("ShowingFinalAnswer")
     data object RoundEnd : GamePhase("RoundEnd")
     data object GameOver : GamePhase("GameOver")
 }

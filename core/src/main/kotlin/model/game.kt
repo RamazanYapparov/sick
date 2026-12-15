@@ -8,6 +8,7 @@ data class GameState(
     /** Increments only when entering ChoosingQuestion, independent of score/timer updates. */
     val selectionTurn: Long = 0,
     val players: List<Player> = emptyList(),
+    val finalRound: FinalRoundState? = null,
     val currentRoundIndex: Int = 0,
     val activePlayerId: UUID? = null,
     val currentQuestion: Question<*>? = null,

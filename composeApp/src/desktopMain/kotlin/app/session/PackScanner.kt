@@ -63,7 +63,8 @@ object PackScanner {
                 }
 
                 val rounds = xmlPackage.rounds?.round?.mapNotNull { round ->
-                    val themes = round.themes?.theme?.mapNotNull { theme ->
+                    val themes = round.themes?.theme?.mapNotNull theme@{ theme ->
+                        if (theme.name.isNullOrBlank()) return@theme null
                         val questions = theme.questions?.question?.map { q ->
                             ScannedQuestionInfo(price = q.price)
                         } ?: emptyList()

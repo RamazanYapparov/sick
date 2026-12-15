@@ -11,21 +11,23 @@ data class Player(
     val stats: PlayerStats = PlayerStats(),
 )
 
-/** Game totals. Only judged answers contribute to accuracy and mean Reaction Time. */
+/** Game totals. Final answers count for accuracy but have no Reaction Time. */
 data class PlayerStats(
     val correct: Int = 0,
     val wrong: Int = 0,
     val skipVotes: Int = 0,
     val totalReactionMillis: Long = 0,
+    val timedAnswers: Int = correct + wrong,
 ) {
     private val answers get() = correct + wrong
     val accuracyPercent: Int? get() = if (answers == 0) null else (100.0 * correct / answers).roundToInt()
     val averageReactionMillis: Long? get() =
-        if (answers == 0) null else (totalReactionMillis.toDouble() / answers).roundToLong()
+        if (timedAnswers == 0) null else (totalReactionMillis.toDouble() / timedAnswers).roundToLong()
 
-    fun recordAnswer(isCorrect: Boolean, reactionMillis: Long) = copy(
+    fun recordAnswer(isCorrect: Boolean, reactionMillis: Long? = null) = copy(
         correct = if (isCorrect) correct + 1 else correct,
         wrong = if (isCorrect) wrong else wrong + 1,
-        totalReactionMillis = totalReactionMillis + reactionMillis,
+        totalReactionMillis = totalReactionMillis + (reactionMillis ?: 0),
+        timedAnswers = timedAnswers + if (reactionMillis == null) 0 else 1,
     )
 }

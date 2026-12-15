@@ -33,6 +33,26 @@
       is choosing a question
     </p>
     <p id="result" role="status"></p>
+    <section id="final" hidden>
+      <h2 id="final-status" role="status"></h2>
+      <div id="final-themes"></div>
+      <div id="betting" hidden>
+        <label id="stake-label" for="stake"></label>
+        <div class="stake-row">
+          <input id="stake" type="text" inputmode="numeric" maxlength="10" autocomplete="off">
+          <button id="all-in" type="button">All in</button>
+        </div>
+        <p>Confirm to lock your stake. Without confirmation your stake will be 1.</p>
+        <button id="confirm-stake" type="button">Confirm stake</button>
+      </div>
+      <div id="answering" hidden>
+        <label for="final-text">Type your answer, option label or description of the spot.</label>
+        <textarea id="final-text" rows="4" maxlength="512" autocomplete="off" spellcheck="false"></textarea>
+        <p id="save-status" role="status"></p>
+        <p>When time runs out or the host closes answers, your last saved draft is submitted automatically. A blank draft counts as no answer.</p>
+        <button id="submit-answer" type="button">Submit and lock answer</button>
+      </div>
+    </section>
     <section id="board" aria-label="Choose a question" hidden></section>
     <div id="question-controls" hidden>
       <button id="skip" type="button">SKIP</button>

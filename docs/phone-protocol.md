@@ -61,7 +61,7 @@ A snapshot is `{"type":"state","view":{...}}`, containing:
 The board contains `selectionTurn` and `themes`. Fully played themes are omitted.
 Each theme has `name` and
 `questions`; each question has only `id`, `price`, and `played`. No Pack metadata,
-question text, answer, media, or local path is serialized. All text is rendered
+question text, Pack answer, media, or local path is serialized. All text is rendered
 as text on the phone. A phone ignores snapshots at or below its current revision
 within a connection. A fresh connection's initial snapshot is authoritative.
 
@@ -93,3 +93,40 @@ joining. A plain connection loss only reconnects and does not remove the player.
 Compatibility HTTP routes retain 200 for accepted Buzz/Skip, 409 `Too slow` for a
 recorded Late Buzz, 410 for an absent player when checked by the engine, 400 for
 invalid requests, and 503 when the supplied pause gate denies the action.
+
+## Final rounds
+
+Use the same identified socket, request IDs, result cache and revision rules.
+Example commands from different steps follow.
+
+```json
+{"type":"removeTheme","requestId":4,"step":"d25a563f-b0f0-40cc-88ea-52fc5b509e32","themeId":2}
+{"type":"confirmStake","requestId":5,"step":"1e2182f1-7dc0-45c5-b3f5-2b6934a97ed5","amount":120}
+{"type":"draft","requestId":6,"step":"cc93c7ac-554d-43c3-807a-278ce9ec5651","version":1,"text":"Paris"}
+{"type":"submit","requestId":7,"step":"cc93c7ac-554d-43c3-807a-278ce9ec5651","version":2,"text":"Paris, France"}
+```
+
+The view adds nullable `finalRound` and four `actions` flags named after these
+commands. `roundIndex` is zero-based. Discard unsent input if that index
+changes, including when snapshots were conflated. Use the current snapshot's opaque `step` UUID. It changes on each
+turn, review step, phase, pause and resume. Commands from an obsolete step
+are rejected. No player action is available while paused.
+
+- Only the current remover gets `themes`, a list of `{id,name}` with stable
+  zero-based indices into the loaded round. Names may repeat.
+- `limit` is the player's maximum during betting. `confirmed` indicates a fixed
+  stake. All in edits the phone field locally. Only `confirmStake` sends an
+  integer amount between 1 and the limit. Unconfirmed stakes default to 1.
+- `draft` and `version` are available only while editing the player's own
+  answer, initially an empty string and 0. Both commands send the full text
+  and exactly the next version. The limit is 512 UTF-16 code units, allowing
+  even fully escaped input inside the 4096-byte message. The page sends at
+  most one draft per 250 ms with one outstanding draft. Submit can immediately
+  follow a pending draft on the ordered socket. `locked` indicates submission.
+- The client preserves the input element during updates. It discards unsent
+  edits on disconnect, then loads the fresh saved draft or locked status.
+  Anyone joining under the same name has that player's access. See
+  [ADR 0006](adr/0006-final-drafts-and-disclosure.md).
+
+No view sends stake amounts, someone else's drafts, locked text or Pack
+solutions to a phone. The desktop windows show readiness during collection.

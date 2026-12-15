@@ -397,3 +397,116 @@ test('confirmed removal returns to joining and cancels reconnection', async () =
   p.advance(30000);
   assert.equal(p.sockets.length, 1);
 });
+
+function finalView(revision, fields = {}, phase = 'FinalAnswering') {
+  return snapshot({ revision, phase, board: null, chooser: null, status: phase,
+    actions: { draft: true, submit: true, confirmStake: true, removeTheme: true },
+    finalRound: { step: 'step', themes: [], draft: '', version: 0, ...fields } });
+}
+
+test('final theme IDs survive duplicate names and All in needs confirmation', async () => {
+  const p = await phone();
+  const themes = [0, 2].map(id => ({ id, name: '<img>' }));
+  const ws = p.ready(undefined, finalView(5, { themes, draft: null }, 'FinalThemeElimination'));
+  const button = p.el('final-themes').children[1];
+  assert.equal(button.textContent, '3. <img>');
+  button.click();
+  button.click();
+  assert.deepEqual(ws.sent[1], { type: 'removeTheme', step: 'step', requestId: 1, themeId: 2 });
+  ws.receive({ type: 'state', view: finalView(6, { limit: 12, step: 'bet', draft: null }, 'FinalBetting') });
+  button.click();
+  p.el('stake').value = '12.5';
+  p.el('stake').events.input();
+  assert.ok(p.el('confirm-stake').disabled);
+  p.el('all-in').click();
+  assert.equal(p.el('stake').value, '12');
+  assert.equal(ws.sent.length, 2);
+  p.el('confirm-stake').click();
+  assert.deepEqual(ws.sent[2], { type: 'confirmStake', step: 'bet', requestId: 2, amount: 12 });
+});
+
+test('typing survives ticks and a pending draft cannot replace the submitted text', async () => {
+  const p = await phone();
+  const ws = p.ready(undefined, finalView(5));
+  const input = p.el('final-text');
+  input.focus();
+  for (let i = 0; i < 10; i++) { input.value += 'x'; input.events.input(); }
+  input.selectionStart = 3;
+  ws.receive({ type: 'state', view: finalView(6) });
+  assert.equal(input.selectionStart, 3);
+  assert.equal(p.document.activeElement, input);
+  p.advance(250);
+  assert.equal(ws.sent.length, 2);
+  assert.deepEqual(ws.sent[1], { type: 'draft', requestId: 1, text: 'xxxxxxxxxx', step: 'step', version: 1 });
+  input.value = 'current';
+  input.events.input();
+  p.el('submit-answer').click();
+  assert.deepEqual(ws.sent[2], { type: 'submit', requestId: 2, text: 'current', step: 'step', version: 2 });
+  ws.receive({ type: 'state', view: finalView(7, { draft: 'xxxxxxxxxx', version: 1 }) });
+  assert.equal(input.value, 'current');
+  ws.receive({ type: 'result', requestId: 2, outcome: 'accepted', revision: 8 });
+  assert.ok(input.disabled);
+  ws.receive({ type: 'state', view: finalView(8, { draft: null, locked: true }) });
+  assert.ok(p.el('answering').hidden);
+  assert.equal(input.value, '');
+  p.advance(500);
+  assert.equal(ws.sent.length, 3);
+});
+
+test('only the host draft returns on reconnect and clearing it is saved once', async () => {
+  const p = await phone();
+  const ws = p.ready(undefined, finalView(5));
+  const input = p.el('final-text');
+  input.value = 'unsent';
+  input.events.input();
+  ws.close();
+  p.advance(500);
+  const next = p.ready(undefined, finalView(7, { draft: 'saved', version: 4 }));
+  p.advance(500);
+  assert.equal(next.sent.length, 1);
+  assert.equal(input.value, 'saved');
+  input.value = '';
+  input.events.input();
+  p.advance(250);
+  assert.equal(next.sent[1].version, 5);
+  assert.equal(next.sent[1].text, '');
+  next.receive({ type: 'result', requestId: 1, outcome: 'accepted', revision: 8 });
+  p.advance(500);
+  next.receive({ type: 'state', view: finalView(8, { version: 5 }) });
+  assert.equal(p.el('save-status').dataset.saved, 'true');
+  assert.equal(next.sent.length, 2);
+});
+
+test('a pause keeps local edits but a conflated jump to another final discards them', async () => {
+  const p = await phone();
+  const ws = p.ready(undefined, finalView(5, { roundIndex: 1 }));
+  const input = p.el('final-text');
+  input.value = 'only in round one';
+  input.events.input();
+  ws.receive({ type: 'state', view: { ...finalView(6, { roundIndex: 1, step: 'pause' }), paused: true } });
+  assert.ok(input.disabled);
+  p.advance(300);
+  assert.equal(ws.sent.length, 1);
+  ws.receive({ type: 'state', view: finalView(7, { roundIndex: 1, step: 'resume' }) });
+  assert.equal(input.value, 'only in round one');
+  ws.receive({ type: 'state', view: finalView(15, { roundIndex: 2, step: 'new' }) });
+  assert.equal(input.value, '');
+  p.advance(300);
+  assert.equal(ws.sent.length, 1);
+});
+
+test('a conflicting edit from another tab is never overwritten by the draft timer', async () => {
+  const p = await phone();
+  const ws = p.ready(undefined, finalView(5));
+  const input = p.el('final-text');
+  input.value = 'local text';
+  input.events.input();
+  ws.receive({ type: 'state', view: finalView(6, { draft: 'other tab', version: 1 }) });
+  p.advance(500);
+  assert.equal(ws.sent.length, 1);
+  assert.equal(input.value, 'local text');
+  assert.match(p.el('save-status').textContent, /Not saved/);
+  p.el('submit-answer').click();
+  assert.equal(ws.sent[1].version, 2);
+  assert.equal(ws.sent[1].text, 'local text');
+});

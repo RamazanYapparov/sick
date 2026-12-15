@@ -17,22 +17,27 @@ internal fun XmlPackage.toDomain(files: PackFiles) = Package(
     rounds = rounds?.round?.map { it.toDomain(files) } ?: emptyList()
 )
 
-private fun XmlRound.toRoundType() = if(type == "final") RoundType.Final else RoundType.Simple
+private fun XmlRound.toDomain(files: PackFiles): Round {
+    val final = type == "final" || type == "themeList"
+    return Round(
+        name = name,
+        type = if (final) RoundType.Final else RoundType.Simple,
+        themes = themes?.theme.orEmpty().mapNotNull { theme ->
+            if (final && theme.name.isNullOrBlank()) return@mapNotNull null
+            theme.toDomain(name, files, final)
+        },
+    )
+}
 
-private fun XmlRound.toDomain(files: PackFiles) = Round(
+private fun XmlTheme.toDomain(round: String, files: PackFiles, final: Boolean) = Theme(
     name = name,
-    type = toRoundType(),
-    themes = themes?.theme?.map { it.toDomain(round = name, files) } ?: emptyList()
-)
-
-private fun XmlTheme.toDomain(round: String, files: PackFiles) = Theme(
-    name = name,
-    questions = questions?.question?.mapNotNull { question ->
+    // Choose before mapping. A broken first question must never promote the second.
+    questions = questions?.question.orEmpty().let { if (final) it.take(1) else it }.mapNotNull { question ->
         try {
-            question.toDomain(files)
+            question.toDomain(files, final)
         } catch (e: UnplayableQuestion) {
             logger.warn { "Skipped question: round \"$round\", theme \"$name\", price ${question.price}: ${e.message}" }
             null
         }
-    } ?: emptyList(),
+    },
 )

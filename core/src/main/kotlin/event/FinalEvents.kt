@@ -1,0 +1,41 @@
+package com.sick.event
+
+import com.sick.service.ScoreMultiplier
+import java.util.UUID
+
+/** The step identifies a single turn, collection interval or review action across all rounds and sessions. */
+sealed interface FinalEvent : GameEvent {
+    val step: UUID
+}
+
+sealed interface FinalHostEvent : FinalEvent
+data class PickRemover(override val step: UUID, val playerId: UUID) : FinalHostEvent
+data class HostRemoveTheme(override val step: UUID, val themeId: Int) : FinalHostEvent
+data class CloseBetting(override val step: UUID) : FinalHostEvent
+data class CloseAnswers(override val step: UUID) : FinalHostEvent
+data class JudgeFinalAnswer(
+    override val step: UUID,
+    val correct: Boolean,
+    val multiplier: ScoreMultiplier = ScoreMultiplier.FULL,
+) : FinalHostEvent
+data class AdvanceReview(override val step: UUID) : FinalHostEvent
+data class EndFinal(override val step: UUID) : FinalHostEvent
+data class SkipFinal(override val step: UUID) : FinalHostEvent
+data class PauseFinal(override val step: UUID, val paused: Boolean) : FinalHostEvent
+
+data class FinalTick(override val step: UUID, val fromSeconds: Int) : FinalEvent
+
+sealed interface FinalPlayerEvent : FinalEvent {
+    val playerId: UUID
+}
+data class RemoveTheme(override val step: UUID, override val playerId: UUID, val themeId: Int) : FinalPlayerEvent
+data class ConfirmStake(override val step: UUID, override val playerId: UUID, val amount: Int) : FinalPlayerEvent
+
+/** Submit includes the current text, even if its last edit hasn't been sent as a draft. */
+data class WriteFinalAnswer(
+    override val step: UUID,
+    override val playerId: UUID,
+    val version: Long,
+    val text: String,
+    val submit: Boolean,
+) : FinalPlayerEvent

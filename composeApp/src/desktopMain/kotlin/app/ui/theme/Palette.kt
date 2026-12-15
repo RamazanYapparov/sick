@@ -79,7 +79,7 @@ object Palette {
 
     /** Card or row background for a player's role in the current question; both windows use it. */
     fun roleBackground(role: QuestionRole?): Color = when (role) {
-        QuestionRole.Answering -> PlayerAnswering
+        QuestionRole.Answering, QuestionRole.Ready -> PlayerAnswering
         QuestionRole.Failed -> PlayerFailed
         QuestionRole.Skipped -> PlayerSkipped
         null -> DarkSurface
@@ -87,7 +87,7 @@ object Palette {
 
     /** Name and score colour for a player's role, or null when the role keeps the default colour. */
     fun roleText(role: QuestionRole?): Color? = when (role) {
-        QuestionRole.Answering -> PlayerAnsweringText
+        QuestionRole.Answering, QuestionRole.Ready -> PlayerAnsweringText
         QuestionRole.Failed -> PlayerFailedText
         QuestionRole.Skipped, null -> null
     }

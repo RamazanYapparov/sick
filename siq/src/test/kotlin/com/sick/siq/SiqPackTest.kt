@@ -152,15 +152,45 @@ class SiqPackTest {
         assertEquals("", noAuthors.author)
     }
 
+    @Test
+    fun `final aliases keep only playable original first questions in named themes`() {
+        fun theme(name: String, body: String) = """<theme name="$name"><questions>$body</questions></theme>"""
+        val fallback = question(999, text("never promote"))
+        val valid = listOf(null, "", "simple", "stakeAll", "forAll").mapIndexed { index, type ->
+            theme("Repeated", question(index, text("Q"), type = type) + fallback)
+        }.joinToString("")
+        val invalid = theme("", fallback) + theme("Empty", "") +
+            theme("Missing", question(10, image("gone.png")) + fallback) +
+            theme("Auction", question(11, text("Q"), type = "stake") + fallback) +
+            theme("Unknown", question(12, text("Q"), type = "unknown") + fallback) +
+            theme("No right answer", """<question><scenario><atom>Q</atom></scenario></question>""" + fallback) +
+            theme("No prompt", question(13, "") + fallback)
+        val spot = question(5, remoteImage("map"), "0.2,0.4", params = point(null))
+        val options = question(6, text("Q"), answer = "One", params = """<param name="answerType">select</param>
+            <param name="answerOptions"><param name="A"><item>One</item></param></param>""")
+        fun round(type: String, themes: String) = """<round name="R" type="$type"><themes>$themes</themes></round>"""
+        val first = round("final", valid + invalid)
+        val last = round("themeList", theme("Map", spot) + theme("Options", options))
+        fun read(rounds: String) = SiqPack.open(zip(emptyList(), emptyMap(), xml =
+            """<package name="p"><rounds>$rounds</rounds></package>""")).also(opened::add).pack
+        val pack = read(first + round("final", invalid) + last)
+        assertEquals(listOf("Final", "Final"), pack.rounds.map { it.type.name })
+        assertEquals((0..6).toList(), pack.questions().map { it.price })
+        assertIs<Answer.Point>(pack.questions()[5].answer)
+        assertEquals("One", assertIs<Answer.Select>(pack.questions()[6].answer).options.single().answer)
+        val mixed = read(first + round("simple", theme("Regular", fallback)) + last)
+        assertEquals(listOf("Final", "Simple", "Final"), mixed.rounds.map { it.type.name })
+    }
+
     private fun open(vararg questions: String, files: Map<String, String> = emptyMap(), info: String = AUTHOR_A) =
         SiqPack.open(zip(questions.toList(), files, info)).also(opened::add).pack
 
     private fun Package.questions() = rounds.flatMap { it.themes }.flatMap { it.questions }
 
-    private fun zip(questions: List<String>, files: Map<String, String>, info: String = AUTHOR_A): Path =
+    private fun zip(questions: List<String>, files: Map<String, String>, info: String = AUTHOR_A, xml: String = content(questions, info)): Path =
         Files.createTempFile(createTempDirectory("siq-source-"), "pack-", ".siq").also { zip ->
             ZipOutputStream(Files.newOutputStream(zip)).use { output ->
-                (files + ("content.xml" to content(questions, info))).forEach { (name, contents) ->
+                (files + ("content.xml" to xml)).forEach { (name, contents) ->
                     output.putNextEntry(ZipEntry(name))
                     output.write(contents.toByteArray())
                     output.closeEntry()

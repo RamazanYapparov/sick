@@ -104,6 +104,135 @@
     for (const command of pending.values()) clearTimeout(command.timer);
     pending.clear();
   }
+  const stake = el('stake'), editor = el('final-text');
+  let finalIndex = null, themeStep = null, completedStep = null;
+  let edit = null, draftTimer = null;
+
+  function resetFinal() {
+    clearTimeout(draftTimer);
+    draftTimer = edit = finalIndex = themeStep = completedStep = null;
+    editor.value = stake.value = '';
+    el('final-themes').replaceChildren();
+    el('final').hidden = true;
+  }
+
+  function allowed(type) {
+    const f = view?.finalRound;
+    return connected() && f && view.actions[type] && !view.paused &&
+      completedStep !== f.step && !hasPending(type);
+  }
+
+  function renderFinal() {
+    const f = view?.finalRound;
+    if (!f || !connected()) {
+      if (!el('final').hidden) resetFinal();
+      return;
+    }
+    // A slow connection can miss all intermediate snapshots between consecutive finals.
+    if (finalIndex !== f.roundIndex) resetFinal();
+    finalIndex = f.roundIndex;
+    el('final').hidden = false;
+    el('final-status').textContent = view.status;
+    const themes = el('final-themes');
+    if (themeStep !== f.step) {
+      themeStep = f.step;
+      themes.replaceChildren();
+      for (const theme of f.themes) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = (theme.id + 1) + '. ' + theme.name;
+        button.addEventListener('click', () => {
+          if (allowed('removeTheme') && f.step === view.finalRound.step)
+            sendCommand('removeTheme', { step: f.step, themeId: theme.id });
+        });
+        themes.append(button);
+      }
+    }
+    for (const button of themes.querySelectorAll('button')) button.disabled = !allowed('removeTheme');
+
+    const betting = f.limit != null && !f.confirmed;
+    el('betting').hidden = !betting;
+    if (!betting) stake.value = '';
+    else {
+      el('stake-label').textContent = 'Stake (1–' + f.limit + ')';
+      stake.disabled = el('all-in').disabled = !allowed('confirmStake');
+      el('confirm-stake').disabled = stake.disabled || !validStake();
+    }
+
+    // Keep the same textarea and selection through ticks, other players' edits and acknowledgements.
+    el('answering').hidden = f.draft == null;
+    if (f.draft == null) {
+      clearTimeout(draftTimer);
+      draftTimer = edit = null;
+      editor.value = '';
+      return;
+    }
+    if (!edit) {
+      editor.value = f.draft;
+      edit = { version: f.version, dirty: false, conflict: false };
+    } else if (f.version > edit.version) {
+      // Another tab saved first. Don't silently resubmit a stale local edit.
+      if (edit.dirty && editor.value !== f.draft) edit.conflict = true;
+      else if (editor.value !== f.draft) editor.value = f.draft;
+      edit.version = f.version;
+    }
+    if (f.version === edit.version && editor.value === f.draft) edit.dirty = edit.conflict = false;
+    editor.disabled = el('submit-answer').disabled = !allowed('submit');
+    const status = el('save-status');
+    status.dataset.saved = String(!edit.dirty && f.version > 0);
+    status.textContent = edit.conflict ? 'Not saved. Edit again or submit this text.' :
+      edit.dirty ? 'Changes not yet saved' : f.version ? 'Saved on host' : 'No draft saved';
+    scheduleDraft();
+  }
+
+  function validStake() {
+    return /^[0-9]+$/.test(stake.value) && Number(stake.value) >= 1 && Number(stake.value) <= view.finalRound.limit;
+  }
+  stake.addEventListener('input', renderFinal);
+  el('all-in').addEventListener('click', () => {
+    if (!allowed('confirmStake')) return;
+    stake.value = String(view.finalRound.limit);
+    renderFinal();
+  });
+  el('confirm-stake').addEventListener('click', () => {
+    if (allowed('confirmStake') && validStake())
+      sendCommand('confirmStake', { step: view.finalRound.step, amount: Number(stake.value) });
+  });
+
+  // At most four drafts per second and one outstanding draft. A submit bypasses the delay.
+  function scheduleDraft() {
+    if (draftTimer != null || !edit?.dirty || edit.conflict || !allowed('draft') || hasPending('submit')) return;
+    if (edit.version !== view.finalRound.version) return; // Wait for the saved snapshot too.
+    draftTimer = setTimeout(() => {
+      draftTimer = null;
+      if (edit?.dirty && !edit.conflict && allowed('draft') && !hasPending('submit')) writeAnswer('draft');
+    }, 250);
+  }
+  function writeAnswer(type) {
+    clearTimeout(draftTimer);
+    draftTimer = null;
+    sendCommand(type, { step: view.finalRound.step, version: ++edit.version, text: editor.value });
+  }
+  editor.addEventListener('input', () => {
+    if (!edit || editor.disabled) return;
+    edit.dirty = true;
+    edit.conflict = false;
+    renderFinal();
+  });
+  el('submit-answer').addEventListener('click', () => {
+    if (edit && allowed('submit')) writeAnswer('submit');
+  });
+
+  function finalResult(command, message) {
+    if (!command.step || !view?.finalRound || command.finalIndex !== finalIndex) return;
+    if (message.outcome === 'accepted') {
+      if (command.type !== 'draft') completedStep = command.step;
+    } else if (edit && command.version != null) {
+      edit.version = view.finalRound.version;
+      edit.conflict = edit.dirty = true;
+    }
+  }
+
   function render() {
     const online = connected();
     const connection = el('connection');
@@ -117,6 +246,7 @@
       el('score').textContent = String(view.player.score);
       el('score').hidden = false;
     }
+    renderFinal();
     const choosing = view?.phase === 'ChoosingQuestion';
     const board = choosing ? view.board : null;
     el('board').hidden = !board;
@@ -167,6 +297,7 @@
     socket = null;
     clearTimeout(handshakeTimer);
     clearPending();
+    resetFinal();
     identified = fresh = false;
     selectedTurn = null;
     if (old && old.readyState !== WebSocket.CLOSED) old.close();
@@ -227,6 +358,7 @@
         if (!command) return;
         clearTimeout(command.timer);
         pending.delete(message.requestId);
+        finalResult(command, message);
         // A result can arrive before the snapshot that removes this board.
         if (command.type === 'select' && message.outcome === 'accepted') {
           selectedTurn = command.selectionTurn;
@@ -254,7 +386,7 @@
       if (!pending.has(id)) return;
       reconnect(ws, 'No acknowledgement. Command outcome uncertain. Refreshing state…');
     }, 5000);
-    pending.set(id, { type, timer, selectionTurn: fields.selectionTurn });
+    pending.set(id, { type, timer, selectionTurn: fields.selectionTurn, step: fields.step, version: fields.version, finalIndex });
     el('result').textContent = '';
     try { ws.send(JSON.stringify({ type, requestId: id, ...fields })); }
     catch (_) { return reconnect(ws); }

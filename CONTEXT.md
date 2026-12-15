@@ -39,11 +39,11 @@ _Avoid_: Manual buzz
 ### Questions
 
 **Chooser**:
-The player who picks the next question on the board. At the start of each round the host names the Chooser from the players with the lowest score; afterwards the role passes to the player whose answer the host accepts. The Chooser keeps the role while the question plays and may buzz like anyone else.
+The player who picks the next question on the board. At the start of each regular round the host names the Chooser from the players with the lowest score; afterwards the role passes to the player whose answer the host accepts. The Chooser keeps the role while the question plays and may buzz like anyone else.
 _Avoid_: Active player, board controller
 
 **Point Answer**:
-An answer that is a spot on the question image (SIQ `answerType="point"`), with an accepted radius (`answerDeviation`). The host sees the spot marked on the image while the question plays; the Shared Display marks it only when the answer is shown. Players answer aloud and the host judges.
+An answer that is a spot on the question image (SIQ `answerType="point"`), with an accepted radius (`answerDeviation`). The host sees the spot marked on the image while the question plays; the Shared Display marks it only when the answer is shown. Players answer aloud in regular rounds and describe the spot in writing in a final. The host judges.
 _Avoid_: Coordinates answer, map answer
 
 **Media Replay**:
@@ -54,10 +54,27 @@ _Avoid_: Repeat, replay sound
 The stretch while the question's audio and video play for the first time, one after another in pack order, during which the question timer does not run. A failing media passes the turn to the next one. It ends after the first playback of the last media, or when the host skips it.
 _Avoid_: Media pending, waiting for media
 
+### Finals
+
+**Final Round**:
+A round with one shared question, private stakes and written answers. All players registered at entry take part. There is no Chooser or Buzz Window.
+
+**Theme Elimination**:
+Players take turns removing themes until one remains. Score groups freeze at round entry. The host resolves ties and may remove a theme on the current player's behalf.
+
+**Stake**:
+The base value of a final answer before any Score Multiplier. The limit freezes when betting opens. All in fills the maximum. A stake becomes final on confirmation or automatic assignment.
+
+**Draft**:
+The latest private text received by the engine for a player's final answer. A draft is editable until submission or the end of collection. Only a locked answer marks the player ready.
+
+**Final Review**:
+Players appear in ascending score order frozen at review entry. Each answer appears automatically one second after the player's name. Judgment reveals the stake and applies the score change once. A missing answer settles as wrong on reveal.
+
 ### Judging
 
 **Score Multiplier**:
-The scale (x0.5, x1 or x2) the host applies to the question price when accepting an answer. x0.5 rounds up, so an odd price never drops its last point. Only the host's controls show the multiplier; the Shared Display and phones see just the resulting score. A wrong answer always costs the full price.
+The scale (x0.5, x1 or x2) the host applies to the question price or final stake when accepting an answer. x0.5 rounds up. Only the host sees the multiplier controls. The Shared Display shows the original stake and signed score change after a final verdict. A wrong answer always costs the full price or stake.
 _Avoid_: Bonus, coefficient
 
 ### Packs

@@ -419,18 +419,10 @@ private fun QuestionPriceChip(price: Int) {
 
 @Composable
 private fun RoundTypeBadge(type: String) {
-    val label = when (type.lowercase()) {
-        "final" -> "Final"
-        else -> "Simple"
-    }
-    val bgColor = when (type.lowercase()) {
-        "final" -> Palette.FinalBadge.copy(alpha = 0.2f)
-        else -> Palette.AccentBlue.copy(alpha = 0.15f)
-    }
-    val textColor = when (type.lowercase()) {
-        "final" -> Palette.FinalBadge
-        else -> Palette.AccentBlue
-    }
+    val final = type.lowercase() in setOf("final", "themelist")
+    val label = if (final) "Final" else "Simple"
+    val textColor = if (final) Palette.FinalBadge else Palette.AccentBlue
+    val bgColor = textColor.copy(alpha = if (final) 0.2f else 0.15f)
     Box(
         modifier = Modifier
             .background(bgColor, RoundedCornerShape(5.dp))

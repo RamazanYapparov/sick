@@ -9,10 +9,12 @@ import app.state.AudioPlaybackState
 import app.state.DesktopUiState
 import app.state.HostSession
 import app.state.audienceViews
+import com.sick.engine.EngineSnapshot
 import com.sick.engine.EngineTransition
 import com.sick.engine.GameEngine
 import com.sick.event.AdjustPlayerScore
 import com.sick.event.AnswerShown
+import com.sick.event.FinalHostEvent
 import com.sick.event.GameEvent
 import com.sick.event.HostAccepted
 import com.sick.event.HostRejected
@@ -68,6 +70,7 @@ class DesktopSessionController(
 
     private var engine: GameEngine = createEngine(emptyPack())
     private var server: GameServer = GameServer(engine, port, buzzAllowed = { !engine.state.isTimerPaused })
+    private var displayed = engine.snapshot()
     private var playback: QuestionPlayback = QuestionPlayback(engine, scope)
     private var engineListener: (EngineTransition) -> Unit = bindEngine(engine, playback)
 
@@ -164,6 +167,7 @@ class DesktopSessionController(
         )
     }
 
+    fun finalAction(event: FinalHostEvent) = dispatch(event)
     fun startGame() = dispatch(StartGame)
     fun selectActivePlayer(playerId: UUID) = dispatch(SelectActivePlayer(playerId))
     fun selectQuestion(questionId: UUID) {
@@ -218,6 +222,14 @@ class DesktopSessionController(
     fun mediaEnded(generation: Int, index: Int) = onEdt {
         playback.onMediaEnded(generation, index)
         publishState()
+    }
+
+    fun skipFinalMedia(slot: MediaSlot) {
+        if (displayed.state.finalRound != null && playback.view.media == slot) skipMedia()
+    }
+
+    fun replayFinalMedia(step: UUID) {
+        if (displayed.state.finalRound?.step == step) replayMedia()
     }
 
     fun skipMedia() {
@@ -289,6 +301,7 @@ class DesktopSessionController(
         server.stop()
 
         engine = createEngine(pack)
+        displayed = engine.snapshot()
         server = GameServer(engine, port, buzzAllowed = { !engine.state.isTimerPaused })
         playback = QuestionPlayback(engine, scope)
         engineListener = bindEngine(engine, playback)
@@ -313,6 +326,9 @@ class DesktopSessionController(
             EventQueue.invokeLater {
                 targetPlayback.onTransition(transition)
                 if (targetPlayback === playback) {
+                    // Pair the views with the exact transition playback has consumed, even if a
+                    // phone has already moved the engine to the next phase on a worker thread.
+                    displayed = EngineSnapshot(transition.state, transition.phase)
                     if (transition.phase == GamePhase.RevealingQuestion && transition.previousPhase == GamePhase.ChoosingQuestion) {
                         showCompleted = false
                     }
@@ -341,8 +357,8 @@ class DesktopSessionController(
     private fun withGameViews(previous: DesktopUiState?): DesktopUiState {
         val url = joinUrl
         val (host, sharedDisplay) = audienceViews(
-            state = engine.state,
-            phase = engine.phase,
+            state = displayed.state,
+            phase = displayed.phase,
             playback = playback.view,
             joinUrl = url,
             showCompleted = showCompleted,

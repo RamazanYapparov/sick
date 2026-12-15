@@ -4,6 +4,7 @@ package app.ui.components
 
 import app.state.PlayerChoice
 import app.state.PlayerView
+import app.state.QuestionRole
 import app.state.formatReactionTime
 import app.ui.theme.Palette
 import androidx.compose.foundation.layout.Arrangement
@@ -150,6 +151,7 @@ private fun PlayerTitle(player: PlayerView) {
     val textColor = Palette.roleText(player.role) ?: Color.Unspecified
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("${player.name}  ${player.score}", fontWeight = FontWeight.Bold, color = textColor)
+        if (player.role == QuestionRole.Ready) Text("Ready", color = Palette.PlayerAnsweringText)
         if (player.isChooser) Text("Chooser", color = Palette.AccentGold, fontWeight = FontWeight.Bold)
         player.reactionMillis?.let { Text(formatReactionTime(it), color = Palette.SecondaryText) }
     }

@@ -1,5 +1,6 @@
 package app.session
 
+import app.state.HostControls
 import app.state.Panel
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -28,33 +29,12 @@ class MobileSelectionIntegrationTest {
     private val json = ObjectMapper()
 
     @Test fun `socket selection follows desktop playback cleans board transfers Chooser and resets identity`() {
-        val directory = Files.createTempDirectory("mobile-selection-test")
-        val pack = directory.resolve("pack.siq")
         val xml = """<package name="Mobile test" version="5" xmlns="https://github.com/VladimirKhil/SI/blob/master/assets/siq_5.xsd">
             <rounds><round name="Round"><themes>
             <theme name="First"><questions>${question(100)}</questions></theme>
             <theme name="Remaining"><questions>${question(200)}${question(300)}</questions></theme>
             </themes></round></rounds></package>"""
-        ZipOutputStream(Files.newOutputStream(pack)).use {
-            it.putNextEntry(ZipEntry("content.xml")); it.write(xml.toByteArray()); it.closeEntry()
-        }
-        val port = ServerSocket(0).use { it.localPort }
-        val dispatcher = object : CoroutineDispatcher() {
-            override fun dispatch(context: CoroutineContext, block: Runnable) = EventQueue.invokeLater(block)
-        }
-        val scope = CoroutineScope(SupervisorJob() + dispatcher)
-        val controller = edt { DesktopSessionController(scope, port, PackHistory(directory.resolve("history.json"))) }
-        val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
-        val sockets = mutableListOf<WebSocket>()
-        try {
-            edt { controller.chooseLocalPack(pack) }
-            fun join(name: String): String {
-                val response = http.send(HttpRequest.newBuilder(URI("http://localhost:$port/join"))
-                    .timeout(Duration.ofSeconds(5)).header("Content-Type", "application/x-www-form-urlencoded")
-                    .POST(HttpRequest.BodyPublishers.ofString("name=$name")).build(), HttpResponse.BodyHandlers.ofString())
-                assertEquals(200, response.statusCode())
-                return json.readTree(response.body())["playerId"].asText()
-            }
+        withGame(xml) { controller, join, phone ->
             val aliceId = join("Alice")
             val bobId = join("Bob")
             edt { controller.startGame() }
@@ -66,15 +46,6 @@ class MobileSelectionIntegrationTest {
             edt { controller.toggleShowCompleted() }
             assertTrue(edt { controller.uiState.host.board!!.showCompleted })
 
-            fun phone(id: String): Phone {
-                val listener = Phone()
-                val socket = http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(5))
-                    .buildAsync(URI("ws://localhost:$port/ws"), listener).get(5, TimeUnit.SECONDS)
-                sockets.add(socket)
-                listener.socket = socket
-                listener.send(mapOf("type" to "identify", "version" to 1, "playerId" to id))
-                return listener
-            }
             val alice = phone(aliceId)
             alice.await("ready")
             val board = alice.await("state")["view"]["board"]
@@ -114,9 +85,120 @@ class MobileSelectionIntegrationTest {
             val charlie = phone(charlieId)
             charlie.await("ready")
             charlie.await("state")
-            edt { controller.chooseLocalPack(pack) }
+            edt { controller.chooseLocalPack(java.nio.file.Path.of(controller.uiState.session.loadedPackPath!!)) }
             assertEquals("session_replaced", charlie.await("sessionEnded")["reason"].asText())
             assertTrue(edt { controller.uiState.host.players.isEmpty() })
+        }
+    }
+
+    @Test fun `two phones play consecutive finals and a regular round then finish tied`() {
+        fun round(type: String) = """<round name="Round" type="$type"><themes>
+            <theme name="Theme"><questions>${question(100)}</questions></theme>
+            </themes></round>"""
+        val xml = """<package name="Mixed" version="5" id="mixed"><rounds>
+            ${round("final")}${round("themeList")}${round("final")}${round("simple")}${round("final")}
+            </rounds></package>"""
+        withGame(xml) { controller, join, phone ->
+            val aliceId = join("Alice")
+            val alice = phone(aliceId)
+            val bob = phone(join("Bob"))
+            fun views() = edt { controller.uiState }
+            fun action(label: String) = edt {
+                val controls = assertIs<HostControls.Final>(controller.uiState.host.controls)
+                controller.finalAction(controls.actions.single { it.label == label }.event)
+            }
+            edt { controller.startGame() }
+            action("Skip round")
+            assertTrue(views().host.players.all { it.score == 0 })
+            assertFalse(views().session.packHistory.values.single().finished)
+            edt { controller.nextRound() }
+            assertEquals(aliceId, join("Alice"))
+
+            fun playFinal(stake: Int) {
+                if (stake > 1) {
+                    val bet = alice.awaitPhase("FinalBetting")
+                    alice.finalCommand("confirmStake", bet, mapOf("amount" to stake))
+                    bob.finalCommand("confirmStake", bob.awaitPhase("FinalBetting"), mapOf("amount" to stake))
+                }
+                val a = alice.awaitPhase("FinalAnswering")
+                val b = bob.awaitPhase("FinalAnswering")
+                assertIs<Panel.Question>(views().sharedDisplay.panel)
+                alice.finalCommand("draft", a, mapOf("version" to 1, "text" to "private draft"))
+                bob.finalCommand("submit", b, mapOf("version" to 1, "text" to "Bob text"))
+                assertFalse(views().toString().contains("private draft"))
+                alice.finalCommand("submit", a, mapOf("version" to 2, "text" to "Alice text"))
+                for (name in listOf("Alice", "Bob")) {
+                    assertEquals(Panel.FinalReview(name, null, null, null), views().sharedDisplay.panel)
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    while ((views().host.controls as HostControls.Final).judgment == null && System.nanoTime() < deadline) {
+                        Thread.sleep(20)
+                    }
+                    val revealed = views()
+                    assertEquals(Panel.FinalReview(name, "$name text", null, null), revealed.host.panel)
+                    val judgment = assertNotNull(assertIs<HostControls.Final>(revealed.host.controls).judgment)
+                    edt { controller.finalAction(judgment.accept(ScoreMultiplier.FULL)) }
+                    assertEquals(Panel.FinalReview(name, "$name text", stake, stake), views().sharedDisplay.panel)
+                    action(if (name == "Alice") "Next player" else "Show correct answer")
+                }
+                assertIs<Panel.Answer>(views().sharedDisplay.panel)
+                action("Continue")
+                assertEquals("RoundEnd", views().host.phaseName)
+            }
+            playFinal(1)
+            edt { controller.nextRound() }
+            playFinal(1)
+            edt { controller.nextRound() }
+            assertEquals("ChoosingPlayer", views().host.phaseName)
+            edt { controller.selectActivePlayer(java.util.UUID.fromString(aliceId)) }
+            val id = views().host.board!!.themes.single().questions.single().id
+            edt { controller.selectQuestion(id) }
+            edt { controller.skipQuestion() }
+            edt { controller.showAnswer() }
+            edt { controller.nextRound() }
+            playFinal(2)
+            val standings = assertIs<Panel.FinalStandings>(views().sharedDisplay.panel)
+            assertEquals(2, standings.rows.size)
+            assertTrue(standings.rows.all { it.isWinner && it.score == 4 && it.stats.correct == 3 })
+            assertFalse(views().session.packHistory.values.single().finished)
+            edt { controller.nextRound() }
+            assertEquals("GameOver", views().host.phaseName)
+            assertTrue(views().session.packHistory.values.single().finished)
+        }
+    }
+
+    private fun withGame(xml: String, play: (DesktopSessionController, (String) -> String, (String) -> Phone) -> Unit) {
+        val directory = Files.createTempDirectory("mobile-selection-test")
+        val pack = directory.resolve("pack.siq")
+        ZipOutputStream(Files.newOutputStream(pack)).use {
+            it.putNextEntry(ZipEntry("content.xml")); it.write(xml.toByteArray()); it.closeEntry()
+        }
+        val port = ServerSocket(0).use { it.localPort }
+        val dispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) = EventQueue.invokeLater(block)
+        }
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val controller = edt { DesktopSessionController(scope, port, PackHistory(directory.resolve("history.json"))) }
+        val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
+        val sockets = mutableListOf<WebSocket>()
+        try {
+            edt { controller.chooseLocalPack(pack) }
+            fun join(name: String): String {
+                val response = http.send(HttpRequest.newBuilder(URI("http://localhost:$port/join"))
+                    .timeout(Duration.ofSeconds(5)).header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString("name=$name")).build(), HttpResponse.BodyHandlers.ofString())
+                assertEquals(200, response.statusCode())
+                return json.readTree(response.body())["playerId"].asText()
+            }
+            fun phone(id: String): Phone {
+                val listener = Phone()
+                val socket = http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(5))
+                    .buildAsync(URI("ws://localhost:$port/ws"), listener).get(5, TimeUnit.SECONDS)
+                sockets.add(socket)
+                listener.socket = socket
+                listener.send(mapOf("type" to "identify", "version" to 1, "playerId" to id))
+                return listener
+            }
+            play(controller, ::join, ::phone)
         } finally {
             sockets.forEach { it.abort() }
             edt { controller.dispose() }
@@ -144,6 +226,17 @@ class MobileSelectionIntegrationTest {
             if (last) { messages.add(json.readTree(text.toString())); text.setLength(0) }
             webSocket.request(1)
             return null
+        }
+        private var requestId = 0
+        fun awaitPhase(phase: String): JsonNode {
+            while (true) {
+                val view = await("state")["view"]
+                if (view["phase"].asText() == phase && !view["finalRound"]["locked"].asBoolean()) return view["finalRound"]
+            }
+        }
+        fun finalCommand(type: String, final: JsonNode, fields: Map<String, Any>) {
+            send(mapOf("type" to type, "requestId" to ++requestId, "step" to final["step"].asText()) + fields)
+            assertEquals("accepted", await("result")["outcome"].asText())
         }
         fun send(message: Any) { socket.sendText(json.writeValueAsString(message), true).get(5, TimeUnit.SECONDS) }
         fun await(type: String): JsonNode {

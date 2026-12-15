@@ -28,7 +28,7 @@ class PackSanitizerTest {
     }
 
     @Test
-    fun `drops final rounds`() {
+    fun `keeps final rounds in order`() {
         val pack = pack(
             round("Regular", RoundType.Simple, theme("T", simple(100))),
             round("Final", RoundType.Final, theme("F", simple(500))),
@@ -36,8 +36,7 @@ class PackSanitizerTest {
 
         val sanitized = pack.sanitizeForSimpleMode()
 
-        assertEquals(1, sanitized.rounds.size)
-        assertEquals("Regular", sanitized.rounds[0].name)
+        assertEquals(listOf("Regular", "Final"), sanitized.rounds.map { it.name })
     }
 
     @Test
@@ -73,7 +72,7 @@ class PackSanitizerTest {
     @Test
     fun `throws when no supported rounds remain`() {
         val pack = pack(
-            round("Final", RoundType.Final, theme("T", simple(100))),
+            round("Final", RoundType.Final, theme("T", stake(100), simple(200))),
             round("StakesOnly", RoundType.Simple, theme("T", stake(200))),
         )
 

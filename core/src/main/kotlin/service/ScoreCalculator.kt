@@ -2,7 +2,7 @@ package com.sick.service
 
 import com.sick.model.Player
 
-/** Scale for a question price. Halving rounds up, so an odd price never loses its last point. */
+/** Scale for a question price or final stake. Halving rounds up, so an odd price never loses its last point. */
 enum class ScoreMultiplier {
     FULL,
     HALF,

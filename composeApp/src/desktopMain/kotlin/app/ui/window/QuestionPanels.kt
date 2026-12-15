@@ -59,6 +59,8 @@ internal fun PanelContent(
         Panel.NoPack -> NoPackPanel()
         is Panel.Lobby -> LobbyPanel(panel)
         is Panel.Board -> BoardOverview(panel.board)
+        is Panel.FinalSetup -> FinalSetupPanel(panel)
+        is Panel.FinalReview -> FinalReviewPanel(panel)
         is Panel.FinalStandings -> FinalStandingsPanel(panel)
         is Panel.Revealing -> RevealingPanel(panel)
         is Panel.Question -> QuestionPanel(panel, audioPlayback, onMediaEnded)
@@ -114,9 +116,9 @@ private fun QuestionPanel(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text(panel.theme, fontSize = sizes.title, fontWeight = FontWeight.Bold, color = Palette.AccentGold)
-                    Text("${panel.price} points", fontSize = sizes.body, color = Color.White)
+                    panel.price?.let { Text("$it points", fontSize = sizes.body, color = Color.White) }
                 }
                 panel.timer?.let { TimerText(it) }
             }
@@ -137,7 +139,7 @@ private fun QuestionPanel(
 }
 
 @Composable
-private fun TimerText(timer: TimerView) {
+internal fun TimerText(timer: TimerView) {
     val sizes = LocalPanelSizes.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text("${timer.seconds}", fontSize = sizes.timer, fontWeight = FontWeight.Bold, color = Palette.TimerColor)

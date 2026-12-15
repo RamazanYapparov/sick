@@ -38,3 +38,17 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; p
 #skip { flex: 1; background: #505d73; }
 #buzz { flex: 2; background: #216de0; }
 @media (orientation: landscape) and (max-height: 36rem) { #question-controls { flex-direction: row; } }
+#final { width: min(100%, 34rem); margin: 0 auto; padding: 1rem; overflow-wrap: anywhere; }
+#final h2 { color: #ffdc72; text-align: center; margin: .5rem 0 1rem; }
+#final p { color: #adc5e9; line-height: 1.4; }
+#final-themes { display: grid; gap: .65rem; }
+#final-themes button { text-align: left; overflow-wrap: anywhere; }
+#final input, #final textarea { width: 100%; padding: .85rem; background: #263b5d; color: inherit; font: inherit; font-size: 1.2rem; border-radius: .75rem; border: 1px solid #47618b; }
+#final textarea { resize: vertical; min-height: 7rem; }
+#final textarea:focus-visible { outline: 3px solid #ffdc72; }
+.stake-row { display: flex; gap: .5rem; }
+#stake { min-width: 0; flex: 1; }
+#all-in { background: #ffdc72; }
+#confirm-stake, #submit-answer { width: 100%; margin-top: 1rem; }
+#final #save-status { font-size: .95rem; margin: .4rem 0; color: #ffdc72; }
+#final #save-status[data-saved="true"] { color: #57e6a1; }

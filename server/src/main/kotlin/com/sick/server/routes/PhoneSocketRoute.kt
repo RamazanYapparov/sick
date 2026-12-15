@@ -1,7 +1,6 @@
 package com.sick.server.routes
 
 import com.sick.engine.GameEngine
-import com.sick.event.*
 import com.sick.server.phone.*
 import io.ktor.server.application.*
 import io.ktor.server.routing.*
@@ -67,12 +66,7 @@ fun Application.installPhoneSocketRoute(
                                         if ((message.type == "buzz" || message.type == "skip") && !buzzAllowed()) {
                                             CommandResult(null, "rejected", "paused", "Game is paused", engine.snapshot().state.revision)
                                         } else {
-                                            val event = when (message.type) {
-                                                "buzz" -> PlayerBuzzed(playerId)
-                                                "skip" -> PlayerSkipped(playerId)
-                                                "select" -> PlayerSelectedQuestion(playerId, message.questionId!!, message.selectionTurn!!)
-                                                else -> error("Unknown command")
-                                            }
+                                            val event = checkNotNull(message.command)(playerId)
                                             dispatchPhoneCommand(engine, event).first
                                         }
                                     }

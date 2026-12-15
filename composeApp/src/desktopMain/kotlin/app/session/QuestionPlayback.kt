@@ -9,6 +9,7 @@ import com.sick.engine.GameTimer
 import com.sick.event.AnswerShown
 import com.sick.event.AnswerTimerExpired
 import com.sick.event.AnswerTimerTick
+import com.sick.event.FinalTick
 import com.sick.event.GameEvent
 import com.sick.event.HostAccepted
 import com.sick.event.HostRejected
@@ -74,6 +75,8 @@ class QuestionPlayback(
     private val scope: CoroutineScope,
 ) {
     private companion object {
+        // Native callbacks can outlive a reset. Never reuse a slot across playback instances.
+        val generations = java.util.concurrent.atomic.AtomicInteger()
         const val TIMER_OFFSET_SECONDS = 3
         const val REVEAL_DELAY_MS = 3_000L
         const val ANSWER_DELAY_MS = 4_000L
@@ -93,6 +96,7 @@ class QuestionPlayback(
         scope = scope,
         name = "answer-timer",
     )
+    private var finalClock: Job? = null
     private var delayJob: Job? = null
 
     private var phase: GamePhase = engine.phase
@@ -107,13 +111,14 @@ class QuestionPlayback(
 
     val view: PlaybackView
         get() {
+            val isQuestion = phase == GamePhase.ShowingQuestion || phase == GamePhase.FinalAnswering
             val current = track
             val paused = phase == GamePhase.PlayerAnswering || state.isTimerPaused
             return PlaybackView(
                 items = items,
                 media = current?.let { MediaSlot(it.index, generation, paused = paused && !it.ended) },
-                canSkipMedia = phase == GamePhase.ShowingQuestion && current?.ended == false,
-                canReplayMedia = phase == GamePhase.ShowingQuestion && !state.isTimerPaused && !mediaHold && queueSize > 0,
+                canSkipMedia = (isQuestion || phase == GamePhase.ShowingFinalAnswer) && current?.ended == false,
+                canReplayMedia = isQuestion && !state.isTimerPaused && !mediaHold && queueSize > 0,
                 feedback = feedback,
             )
         }
@@ -129,6 +134,25 @@ class QuestionPlayback(
             HostSkippedAnswer -> null
             // A skip or question timeout can reveal the answer without judging anyone.
             else -> if (phase == GamePhase.ShowingAnswer && transition.previousPhase != phase) null else feedback
+        }
+        if (phase is GamePhase.Final) {
+            feedback = null
+            if (phase != transition.previousPhase) {
+                stopTimers()
+                delayJob?.cancel()
+                clearMedia()
+                when (phase) {
+                    GamePhase.FinalAnswering -> {
+                        startQueue(state.currentQuestion?.contents.orEmpty())
+                        mediaHold = queueSize > 0
+                    }
+                    GamePhase.ShowingFinalAnswer ->
+                        startQueue((state.currentQuestion?.answer as? Answer.Simple)?.contents.orEmpty())
+                    else -> Unit
+                }
+            }
+            if (state.finalRound?.step != transition.previousState.finalRound?.step) syncFinalClock()
+            return
         }
         if (transition.phase != transition.previousPhase) {
             enter(transition.previousPhase)
@@ -178,7 +202,7 @@ class QuestionPlayback(
     /** Media Replay: plays the question's media again from the first one while the question timer runs. */
     fun replayMedia() {
         if (closed || !view.canReplayMedia) return
-        generation++
+        generation = generations.incrementAndGet()
         track = Track(0, ended = false)
     }
 
@@ -186,8 +210,8 @@ class QuestionPlayback(
     fun close() {
         closed = true
         delayJob?.cancel()
-        questionTimer.stop()
-        answerTimer.stop()
+        stopTimers()
+        clearMedia()
     }
 
     private fun enter(previousPhase: GamePhase) {
@@ -229,7 +253,7 @@ class QuestionPlayback(
     }
 
     private fun startQueue(contents: List<Content>) {
-        generation++
+        generation = generations.incrementAndGet()
         items = displayContents(contents)
         queueSize = items.count { it.isPlayable() }
         track = if (queueSize > 0) Track(0, ended = false) else null
@@ -244,7 +268,21 @@ class QuestionPlayback(
 
     private fun endMediaHold() {
         mediaHold = false
-        startQuestionTimerIfDue(offsetSeconds = 0)
+        if (phase == GamePhase.FinalAnswering) syncFinalClock()
+        else startQuestionTimerIfDue(offsetSeconds = 0)
+    }
+
+    /** Only a new step or the end of Media Hold starts a clock. Edits and ticks leave it running. */
+    private fun syncFinalClock() {
+        finalClock?.cancel()
+        val final = state.finalRound ?: return
+        if (state.isTimerPaused || mediaHold || final.seconds == 0) return
+        finalClock = scope.launch {
+            for (remaining in final.seconds downTo 1) {
+                delay(1000)
+                if (engine.process(FinalTick(final.step, remaining)).isLeft()) break
+            }
+        }
     }
 
     private fun startQuestionTimerIfDue(offsetSeconds: Int) {
@@ -253,6 +291,8 @@ class QuestionPlayback(
     }
 
     private fun stopTimers() {
+        finalClock?.cancel()
+        finalClock = null
         questionTimer.stop()
         answerTimer.stop()
     }

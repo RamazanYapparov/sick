@@ -42,7 +42,7 @@ The app starts:
 4. Open the buzzer page on player phones:
    `http://<host-machine-ip>:8080`
 5. Click `Start Game`.
-6. Name the Chooser from the players with the lowest score.
+6. In a regular round, name the Chooser from the players with the lowest score.
 7. The Chooser taps a price on their phone, or the host selects it on the board.
 8. Use the host controls to:
    - choose the answering player manually if needed
@@ -50,6 +50,46 @@ The app starts:
    - `Skip Question`
    - adjust scores manually
    - advance to the next round
+
+## Final rounds
+
+A Pack can begin with a final or have several in any order. All registered
+players take part, including those with zero or negative scores. The roster
+stays fixed until the round ends.
+
+1. Remove themes until one remains. Positive scorers take turns in ascending
+   score order, rotated so a leader removes the last theme. If nobody has
+   a positive score, everyone takes turns. The host resolves ties. Each turn
+   lasts 30 seconds. The player or host can remove a theme. On timeout the
+   game removes one at random.
+2. Confirm a private stake on the phone within 30 seconds. The maximum is
+   the player's score when betting starts. **All in** fills the field and
+   still needs confirmation. Scores of 1 or less and unconfirmed stakes
+   automatically get a stake of 1.
+3. After a three-second countdown, type a private answer. For options, type
+   the label or text. For a Point Answer, describe the spot. Players can
+   type during the first media playback. The 45 seconds start after it ends
+   or the host skips it. Replaying media uses answer time.
+4. **Submit and lock answer** commits the current text. Otherwise the last
+   draft saved on the host counts when time runs out or the host closes
+   answers. A blank answer is wrong. Both windows show who has finished.
+5. Review starts with the lowest score. Each player's name appears for one
+   second, then their answer appears automatically. Use the same green
+   **x0.5**, **Correct** or **x2** buttons as in regular rounds to award half
+   the stake (rounded up), the full stake or twice the stake. **Wrong** costs
+   the full stake. Missing answers settle as wrong when revealed. Both
+   windows show the original stake and score change after judgment.
+6. Click **Next player** to start the next reveal. After the last result,
+   click **Show correct answer**, then **Continue** to end the round.
+
+The host can pause clocks and media, close either collection early, adjust
+scores at any time, or skip the final before review without scoring it.
+Final answers count towards accuracy and have no Reaction Time.
+
+**Privacy limit.** Anyone joining with the same name can act as that player
+and recover their saved draft. Use a trusted network. Reconnecting restores
+only what reached the host. The game keeps private submissions in memory
+and discards them at the end of the round or on reset.
 
 ## Final standings
 
@@ -74,7 +114,7 @@ the Chooser role to the Answering Player.
 
 The phone header shows the player's name, score and connection status. Large
 Buzz and Skip buttons appear as the question is revealed and stay visible while
-a player answers. Players answer aloud. Question content and answers remain on
+a player answers. Players answer regular questions aloud. Question content and Pack answers remain on
 the desktop windows. The host engine decides whether each Buzz or Skip is eligible,
 including Late Buzzes while another player answers. Reaction Time is measured
 at the host, as described in [ADR 0001](docs/adr/0001-reaction-time-measured-at-host.md).
@@ -103,19 +143,22 @@ Transport, limits, and JSON messages are documented in
 
 sick plays `.siq` packs made for [SIGame](https://github.com/VladimirKhil/SI) by Vladimir Khil, for example in SIQuester. sick is a separate project, not affiliated with SIGame, and contains none of its code. The format is described by `siq_5.xsd` in that repository. sick does not include any packs: a pack's content belongs to its authors.
 
-Support for the format is partial. sick plays the regular rounds of a pack with:
+Support for the format is partial. sick supports regular rounds and finals with the following content.
 
 - regular questions: players buzz, answer aloud, and the host judges
 - text, image, audio and video content, from the pack or from a URL
 - answers with options (`answerType="select"`) and Point Answers on an image (`answerType="point"`)
 
-Everything else is left out when the pack loads:
+For `final` and `themeList` rounds, only the first original question of
+each named theme is eligible. It must have an absent or empty type, `simple`,
+`stakeAll` or `forAll`. A broken first question removes the theme.
 
-- final rounds
+The loader skips unsupported content.
+
 - bet (stake) questions, cat-in-the-bag (secret) questions and no-risk questions
 - question types it does not know, and questions whose media file is missing from the pack
 
-"For all" questions are played as regular questions: the first to buzz answers. HTML content is not rendered. A pack with no regular round left does not load.
+In regular rounds the first Buzz wins on "For all" questions. HTML content is not rendered. A Pack loads if at least one playable round remains.
 
 ## Build
 
@@ -140,7 +183,7 @@ Run core tests:
 Run the feature suites on Windows:
 
 ```powershell
-.\gradlew.bat :core:test :server:test :composeApp:desktopTest --console=plain
+.\gradlew.bat :core:test :siq:test :server:test :composeApp:desktopTest --console=plain
 ```
 
 Focused phone client checks use Node's built-in test runner (no dependencies):

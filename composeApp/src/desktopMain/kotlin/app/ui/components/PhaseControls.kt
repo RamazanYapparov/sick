@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package app.ui.components
 
 import app.ui.theme.Palette
@@ -9,6 +11,7 @@ import app.ui.media.loadBitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,7 +22,11 @@ import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,14 +36,51 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import com.sick.event.FinalHostEvent
 import com.sick.service.ScoreMultiplier
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
 internal fun PhaseControls(controls: HostControls, controller: DesktopSessionController) {
     SectionCard("Controls") {
         when (controls) {
+            is HostControls.Final -> {
+                // A second physical click can land on a different theme or verdict after
+                // recomposition. Keep the guard across consecutive steps in the same final.
+                var settling by remember { mutableStateOf(false) }
+                LaunchedEffect(settling) {
+                    if (settling) {
+                        delay(350)
+                        settling = false
+                    }
+                }
+                fun dispatch(event: FinalHostEvent) {
+                    settling = true
+                    controller.finalAction(event)
+                }
+                Text(controls.prompt)
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    controls.judgment?.let { judgment ->
+                        VerdictButtons(
+                            enabled = !settling,
+                            onAccept = { dispatch(judgment.accept(it)) },
+                            onReject = { dispatch(judgment.reject()) },
+                        )
+                    }
+                    controls.actions.forEach { action ->
+                        Button(enabled = !settling, onClick = { dispatch(action.event) }) { Text(action.label) }
+                    }
+                    controls.skipMedia?.let {
+                        Button(enabled = !settling, onClick = { controller.skipFinalMedia(it) }) { Text("Skip Media") }
+                    }
+                    controls.replayStep?.let {
+                        Button(enabled = !settling, onClick = { controller.replayFinalMedia(it) }) { Text("Replay Media") }
+                    }
+                }
+            }
             is HostControls.Lobby -> {
                 Text("Load a pack, add players, then start the game.")
                 Spacer(Modifier.height(8.dp))
@@ -97,13 +141,7 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PauseButton(controls.timer, controller)
                     Spacer(Modifier.width(8.dp))
-                    AcceptButtonGroup(onAccept = controller::markAnswerCorrect)
-                    Button(
-                        onClick = controller::markAnswerWrong,
-                        colors = ButtonDefaults.buttonColors(backgroundColor = Palette.Error, contentColor = Color.White),
-                    ) {
-                        Text("Wrong")
-                    }
+                    VerdictButtons(onAccept = controller::markAnswerCorrect, onReject = controller::markAnswerWrong)
                     Spacer(Modifier.width(8.dp))
                     Button(onClick = controller::skipAnswer) {
                         Text("Skip Answer")
@@ -153,12 +191,17 @@ private fun PauseButton(timer: TimerView, controller: DesktopSessionController) 
 
 /** Joined `[x0.5 | Correct | x2]` buttons; the scaled variants are tinted lighter than Correct. */
 @Composable
-private fun AcceptButtonGroup(onAccept: (ScoreMultiplier) -> Unit) {
+private fun VerdictButtons(
+    onAccept: (ScoreMultiplier) -> Unit,
+    onReject: () -> Unit,
+    enabled: Boolean = true,
+) {
     val corner = 4.dp
     @Composable
     fun segment(multiplier: ScoreMultiplier, label: String, shape: Shape, alpha: Float) {
         Button(
             onClick = { onAccept(multiplier) },
+            enabled = enabled,
             shape = shape,
             elevation = null,
             colors = ButtonDefaults.buttonColors(
@@ -173,6 +216,13 @@ private fun AcceptButtonGroup(onAccept: (ScoreMultiplier) -> Unit) {
         segment(ScoreMultiplier.HALF, "x0.5", RoundedCornerShape(topStart = corner, bottomStart = corner), alpha = 0.6f)
         segment(ScoreMultiplier.FULL, "Correct", RectangleShape, alpha = 1f)
         segment(ScoreMultiplier.DOUBLE, "x2", RoundedCornerShape(topEnd = corner, bottomEnd = corner), alpha = 0.6f)
+    }
+    Button(
+        onClick = onReject,
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(backgroundColor = Palette.Error, contentColor = Color.White),
+    ) {
+        Text("Wrong")
     }
 }
 

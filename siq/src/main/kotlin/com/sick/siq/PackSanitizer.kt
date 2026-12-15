@@ -6,15 +6,18 @@ import com.sick.model.RoundType
 
 internal fun Package.sanitizeForSimpleMode(): Package {
     val rounds = rounds
-        .filter { it.type == RoundType.Simple }
         .mapNotNull { round ->
             val themes = round.themes.mapNotNull { theme ->
-                val questions = theme.questions.filter { it.type is Question.Type.Simple }
+                val candidates = when (round.type) {
+                    RoundType.Simple -> theme.questions
+                    RoundType.Final -> if (theme.name.isBlank()) emptyList() else theme.questions.take(1)
+                }
+                val questions = candidates.filter { it.type is Question.Type.Simple }
                 if (questions.isEmpty()) null else theme.copy(questions = questions)
             }
             if (themes.isEmpty()) null else round.copy(themes = themes)
         }
 
-    require(rounds.isNotEmpty()) { "Pack does not contain supported regular rounds." }
+    require(rounds.isNotEmpty()) { "Pack does not contain any playable rounds." }
     return copy(rounds = rounds)
 }

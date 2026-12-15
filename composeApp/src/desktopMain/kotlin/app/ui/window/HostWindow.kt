@@ -2,6 +2,7 @@
 
 package app.ui.window
 
+import app.ui.components.AnswerFeedbackOverlay
 import app.ui.components.QuestionBoard
 import app.ui.components.SectionCard
 import app.ui.components.PlayerEditorRow
@@ -134,20 +135,20 @@ internal fun HostWindowContent(controller: DesktopSessionController, view: HostV
                 }
             }
 
-            Column(
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(view.panelTitle, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Box(
-                    modifier = Modifier.fillMaxSize()
-                        .border(1.dp, Palette.BorderColor, RoundedCornerShape(20.dp))
-                        .background(Palette.PanelBackground, RoundedCornerShape(20.dp))
-                        .padding(12.dp),
-                ) {
-                    CompositionLocalProvider(LocalPanelSizes provides PanelSizes.Host) {
-                        PanelContent(view.panel, controller.audioPlayback, controller::mediaEnded)
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                CompositionLocalProvider(LocalPanelSizes provides PanelSizes.Host) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(view.panelTitle, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Box(
+                            modifier = Modifier.fillMaxSize()
+                                .border(1.dp, Palette.BorderColor, RoundedCornerShape(20.dp))
+                                .background(Palette.PanelBackground, RoundedCornerShape(20.dp))
+                                .padding(12.dp),
+                        ) {
+                            PanelContent(view.panel, controller.audioPlayback, controller::mediaEnded)
+                        }
                     }
+                    view.feedback?.let { AnswerFeedbackOverlay(it) }
                 }
             }
         }

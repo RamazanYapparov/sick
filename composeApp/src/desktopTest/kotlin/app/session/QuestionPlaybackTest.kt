@@ -38,6 +38,20 @@ import kotlin.test.assertTrue
 class QuestionPlaybackTest {
 
     @Test
+    fun `the answer timer gives the last player timeout feedback without delaying the answer`() = runTest {
+        val game = Game(this, question())
+        game.reveal()
+        game.engine.process(PlayerBuzzed(game.players[0]))
+        game.engine.process(HostRejected)
+        game.engine.process(PlayerBuzzed(game.players[1]))
+        advanceSeconds(20)
+        assertEquals(GamePhase.ShowingAnswer, game.engine.phase)
+        assertEquals(AnswerFeedback(game.engine.state.revision, "Bob", Verdict.TimedOut), game.playback.view.feedback)
+        advanceSeconds(4)
+        assertEquals(GamePhase.ChoosingQuestion, game.engine.phase)
+    }
+
+    @Test
     fun `mobile selection uses normal reveal media timer and audience transitions`() = runTest {
         val question = question(Content.Text("Question"), audio("a"))
         val game = Game(this, question)

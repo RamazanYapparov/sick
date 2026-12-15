@@ -4,6 +4,7 @@ import app.state.AudioPlaybackState
 import app.state.BoardView
 import app.state.SharedDisplayView
 import app.state.Panel
+import app.ui.components.AnswerFeedbackOverlay
 import app.ui.components.ChooserOverlay
 import app.ui.components.FittedCardText
 import app.ui.components.PlayerCards
@@ -66,6 +67,7 @@ internal fun SharedDisplayScreen(
         view.chooserTurn?.let { turn ->
             key(turn.selectionTurn) { ChooserOverlay(turn.name) }
         }
+        view.feedback?.let { AnswerFeedbackOverlay(it) }
     }
 }
 

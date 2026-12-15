@@ -1,8 +1,10 @@
 package app.state
 
+import app.session.AnswerFeedback
 import app.session.MediaSlot
 import app.session.PlaybackView
 import app.session.QuestionPlayback
+import app.session.Verdict
 import kotlinx.coroutines.test.TestScope
 import com.sick.engine.GameEngine
 import com.sick.event.AdjustPlayerScore
@@ -10,6 +12,7 @@ import com.sick.event.AnswerShown
 import com.sick.event.GameEvent
 import com.sick.event.HostAccepted
 import com.sick.event.HostRejected
+import com.sick.event.HostSkippedAnswer
 import com.sick.event.NextRound
 import com.sick.event.PauseTimer
 import com.sick.event.PlayerBuzzed
@@ -23,6 +26,8 @@ import com.sick.event.SelectActivePlayer
 import com.sick.event.SkipQuestion
 import com.sick.event.SkipRound
 import com.sick.event.StartGame
+import com.sick.event.TimerExpired
+import com.sick.event.TimerTick
 import com.sick.model.Answer
 import com.sick.model.Content
 import com.sick.model.Package
@@ -40,6 +45,85 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AudienceViewsTest {
+    @Test
+    fun `the last player gets distinct feedback for correct and wrong even though both reveal the answer`() {
+        for ((event, verdict) in listOf(HostAccepted() to Verdict.Correct, HostRejected to Verdict.Wrong)) {
+            val question = simple()
+            val table = Table(question).start()
+            val alice = table.players.single()
+            table.go(QuestionSelected(question.id))
+            table.go(QuestionRevealed)
+            table.go(PlayerBuzzed(alice))
+            assertNull(table.views().sharedDisplay.feedback)
+            table.go(event)
+
+            val judged = table.views()
+            val feedback = AnswerFeedback(table.engine.state.revision, "Alice", verdict)
+            assertIs<Panel.Answer>(judged.sharedDisplay.panel)
+            assertEquals(feedback, judged.sharedDisplay.feedback)
+            assertEquals(feedback, judged.host.feedback)
+            table.go(AdjustPlayerScore(alice, 10))
+            table.go(AnswerShown)
+            assertEquals(feedback, table.views().sharedDisplay.feedback)
+        }
+    }
+
+    @Test
+    fun `a wrong answer pulses once while the question continues and a second judgement replaces it`() {
+        val first = simple()
+        val next = simple()
+        val table = Table(pack(Theme("T", listOf(first, next))), "Alice", "Bob").start()
+        val (alice, bob) = table.players
+        table.go(QuestionSelected(first.id))
+        table.go(QuestionRevealed)
+        table.go(PlayerBuzzed(alice))
+        table.go(PlayerBuzzed(bob))
+        table.go(HostRejected)
+        val wrong = AnswerFeedback(table.engine.state.revision, "Alice", Verdict.Wrong)
+        assertIs<Panel.Question>(table.views().sharedDisplay.panel)
+        assertEquals(wrong, table.views().sharedDisplay.feedback)
+        table.go(TimerTick)
+        table.go(PlayerBuzzed(bob))
+        assertEquals(wrong, table.views().sharedDisplay.feedback)
+        table.go(HostRejected)
+        val last = AnswerFeedback(table.engine.state.revision, "Bob", Verdict.Wrong)
+        assertEquals(last, table.views().sharedDisplay.feedback)
+        table.go(AnswerShown)
+        assertEquals(last, table.views().sharedDisplay.feedback)
+        table.go(QuestionSelected(next.id))
+        assertNull(table.views().sharedDisplay.feedback)
+    }
+
+    @Test
+    fun `a vote ending the question does not carry an earlier wrong verdict into the answer`() {
+        val question = simple()
+        val table = Table(question, "Alice", "Bob").start()
+        val (alice, bob) = table.players
+        table.go(QuestionSelected(question.id))
+        table.go(QuestionRevealed)
+        table.go(PlayerBuzzed(alice))
+        table.go(HostRejected)
+        assertEquals(Verdict.Wrong, table.views().sharedDisplay.feedback?.verdict)
+        table.go(PlayerSkipped(bob))
+        assertIs<Panel.Answer>(table.views().sharedDisplay.panel)
+        assertNull(table.views().sharedDisplay.feedback)
+    }
+
+    @Test
+    fun `skips and question expiry show no judgement`() {
+        for (event in listOf(HostSkippedAnswer, SkipQuestion, TimerExpired)) {
+            val question = simple()
+            val table = Table(question).start()
+            table.go(QuestionSelected(question.id))
+            table.go(QuestionRevealed)
+            if (event == HostSkippedAnswer) table.go(PlayerBuzzed(table.players.single()))
+            table.go(event)
+            assertIs<Panel.Answer>(table.views().sharedDisplay.panel)
+            assertNull(table.views().sharedDisplay.feedback)
+            assertNull(table.views().host.feedback)
+        }
+    }
+
 
     @Test
     fun `the last answer gives way to the same standings in both windows through GameOver`() {

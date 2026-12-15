@@ -1,5 +1,6 @@
 package app.state
 
+import app.session.AnswerFeedback
 import app.session.MediaSlot
 import app.session.PlaybackView
 import com.sick.model.GameState
@@ -21,6 +22,7 @@ data class SharedDisplayView(
     val panel: Panel,
     val players: List<PlayerView>,
     val chooserTurn: ChooserTurn?,
+    val feedback: AnswerFeedback?,
 )
 
 /** Present only while the Chooser can pick on their phone, even on consecutive turns by the same player. */
@@ -41,6 +43,7 @@ data class HostView(
     val players: List<PlayerView>,
     /** Mirrors GameEngine: anyone in the Lobby; once started, only between questions and never the last player. */
     val canRemovePlayers: Boolean,
+    val feedback: AnswerFeedback?,
 )
 
 /** The main area of a window. Both windows render it the same way; the builder decides what each one gets. */
@@ -214,6 +217,7 @@ fun audienceViews(
             panel = hostPanel,
             players = players,
             canRemovePlayers = phase == GamePhase.Lobby || (phase in BETWEEN_QUESTIONS && state.players.size > 1),
+            feedback = playback.feedback,
         ),
         sharedDisplay = SharedDisplayView(
             header = when {
@@ -222,6 +226,7 @@ fun audienceViews(
                 else -> "Lobby"
             },
             panel = sharedDisplayPanel,
+            feedback = playback.feedback,
             players = if (showResults) emptyList() else players,
             chooserTurn = if (phase == GamePhase.ChoosingQuestion) {
                 players.firstOrNull { it.isChooser }?.let { ChooserTurn(state.selectionTurn, it.name) }

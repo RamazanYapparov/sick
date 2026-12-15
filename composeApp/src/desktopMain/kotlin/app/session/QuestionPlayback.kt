@@ -10,6 +10,9 @@ import com.sick.event.AnswerShown
 import com.sick.event.AnswerTimerExpired
 import com.sick.event.AnswerTimerTick
 import com.sick.event.GameEvent
+import com.sick.event.HostAccepted
+import com.sick.event.HostRejected
+import com.sick.event.HostSkippedAnswer
 import com.sick.event.PauseTimer
 import com.sick.event.QuestionRevealed
 import com.sick.event.ResumeTimer
@@ -39,7 +42,13 @@ data class PlaybackView(
     val media: MediaSlot? = null,
     val canSkipMedia: Boolean = false,
     val canReplayMedia: Boolean = false,
+    /** Last judgement, animated once per revision even if the answer panel closes immediately. */
+    val feedback: AnswerFeedback? = null,
 )
+
+enum class Verdict { Correct, Wrong, TimedOut }
+
+data class AnswerFeedback(val revision: Long, val playerName: String, val verdict: Verdict)
 
 /**
  * The media at [index] among the playable items of the content on screen (the
@@ -93,6 +102,7 @@ class QuestionPlayback(
     private var track: Track? = null
     private var generation = 0
     private var mediaHold = false
+    private var feedback: AnswerFeedback? = null
     private var closed = false
 
     val view: PlaybackView
@@ -104,6 +114,7 @@ class QuestionPlayback(
                 media = current?.let { MediaSlot(it.index, generation, paused = paused && !it.ended) },
                 canSkipMedia = phase == GamePhase.ShowingQuestion && current?.ended == false,
                 canReplayMedia = phase == GamePhase.ShowingQuestion && !state.isTimerPaused && !mediaHold && queueSize > 0,
+                feedback = feedback,
             )
         }
 
@@ -111,6 +122,14 @@ class QuestionPlayback(
         if (closed) return
         phase = transition.phase
         state = transition.state
+        feedback = when (transition.event) {
+            is HostAccepted -> transition.feedback(Verdict.Correct)
+            HostRejected -> transition.feedback(Verdict.Wrong)
+            AnswerTimerExpired -> transition.feedback(Verdict.TimedOut)
+            HostSkippedAnswer -> null
+            // A skip or question timeout can reveal the answer without judging anyone.
+            else -> if (phase == GamePhase.ShowingAnswer && transition.previousPhase != phase) null else feedback
+        }
         if (transition.phase != transition.previousPhase) {
             enter(transition.previousPhase)
             return
@@ -125,6 +144,12 @@ class QuestionPlayback(
                 else startQuestionTimerIfDue(offsetSeconds = 0)
             else -> Unit
         }
+    }
+
+    private fun EngineTransition.feedback(verdict: Verdict): AnswerFeedback {
+        // Judging clears the Answering Player, including when a wrong answer ends the question.
+        val player = checkNotNull(previousState.answeringPlayerId?.let(previousState::findPlayer))
+        return AnswerFeedback(state.revision, player.name, verdict)
     }
 
     /** A player at ([generation], [index]) finished, failed, or could not start. Stale and duplicate reports are ignored. */
@@ -171,6 +196,7 @@ class QuestionPlayback(
         delayJob = null
         when (phase) {
             GamePhase.RevealingQuestion -> {
+                feedback = null
                 stopTimers()
                 clearMedia()
                 after(REVEAL_DELAY_MS, QuestionRevealed)

@@ -83,7 +83,61 @@ test('fresh identification is required; board text is safe and focus survives un
   ws.receive({ type: 'state', view: snapshot({ revision: 6, player: { name: '<script>bad</script>', score: 10 } }) });
   assert.equal(p.buttons()[0], first);
   assert.equal(p.document.activeElement, first);
-  assert.equal(p.el('greeting').textContent, '<script>bad</script> · 10');
+  assert.equal(p.el('greeting').textContent, '<script>bad</script>');
+  assert.equal(p.el('score').textContent, '10');
+});
+
+test('only the Chooser sees prices, other players see who is choosing, and buttons stay on screen throughout the question', async () => {
+  const p = await phone(), ws = p.ready();
+  const chooser = '<b>Bob</b>';
+  let revision = 5;
+  function phase(phase) {
+    ws.receive({ type: 'state', view: snapshot({ revision: ++revision, phase, board: null, chooser,
+      player: { name: 'Alice', score: -200, role: 'player' }, actions: { select: false, buzz: false, skip: false } }) });
+  }
+  assert.equal(p.el('board').hidden, false);
+  assert.equal(p.el('choosing').hidden, true);
+  assert.equal(p.el('question-controls').hidden, true);
+  phase('ChoosingQuestion');
+  assert.equal(p.el('board').hidden, true);
+  assert.equal(p.el('question-controls').hidden, true);
+  assert.equal(p.el('choosing').hidden, false);
+  assert.equal(p.el('chooser').textContent, chooser);
+  assert.equal(p.el('score').textContent, '-200');
+  for (const stage of ['RevealingQuestion', 'ShowingQuestion', 'PlayerAnswering', 'ShowingQuestion']) {
+    phase(stage);
+    assert.equal(p.el('question-controls').hidden, false);
+    assert.equal(p.el('board').hidden, true);
+    assert.equal(p.el('choosing').hidden, true);
+  }
+  for (const stage of ['ShowingAnswer', 'RoundEnd', 'ChoosingPlayer', 'GameOver', 'Lobby']) {
+    phase(stage);
+    assert.equal(p.el('question-controls').hidden, true);
+    assert.equal(p.el('board').hidden, true);
+    assert.equal(p.el('choosing').hidden, true);
+  }
+});
+
+test('connection status requires fresh state and a disconnected phone hides the old Chooser', async () => {
+  const p = await phone(), indicator = p.el('connection');
+  assert.equal(indicator.dataset.state, 'connecting');
+  assert.equal(p.el('question-controls').hidden, true);
+  const ws = p.ready(undefined, snapshot({ board: null, chooser: 'Bob' }));
+  assert.equal(indicator.dataset.state, 'connected');
+  assert.equal(p.el('score').textContent, '0');
+  ws.close();
+  assert.equal(indicator.dataset.state, 'disconnected');
+  assert.equal(p.el('choosing').hidden, true);
+  p.advance(500);
+  const next = p.sockets.at(-1);
+  next.open();
+  next.receive({ type: 'ready', version: 1 });
+  assert.equal(indicator.dataset.state, 'reconnecting');
+  assert.equal(indicator.textContent, 'Reconnecting…');
+  next.receive({ type: 'state', view: snapshot({ board: null, chooser: 'Carol' }) });
+  assert.equal(indicator.dataset.state, 'connected');
+  assert.equal(p.el('chooser').textContent, 'Carol');
+  assert.equal(p.el('choosing').hidden, false);
 });
 
 test('rapid selection sends once; snapshots do not discard pending commands; rejection releases controls', async () => {
@@ -106,7 +160,7 @@ test('accepted selection keeps the entire turn disabled until the board changes'
   ws.receive({ type: 'state', view: snapshot({ revision: 6 }) });
   p.buttons()[0].click();
   assert.equal(ws.sent.length, 2);
-  assert.equal(p.el('result').textContent, 'Question selected');
+  assert.equal(p.el('result').textContent, '');
   ws.receive({ type: 'state', view: snapshot({ revision: 7, board: null, phase: 'RevealingQuestion' }) });
   assert.equal(p.el('question-controls').hidden, false);
   ws.receive({ type: 'state', view: snapshot({ revision: 12, board: { ...snapshot().board, selectionTurn: 2 } }) });
@@ -122,7 +176,7 @@ test('out of order snapshots and results cannot overwrite current UI or leave pe
   ws.receive({ type: 'state', view: snapshot({ revision: 8 }) });
   assert.equal(p.el('board').hidden, true);
   assert.equal(p.el('question-controls').hidden, false);
-  assert.equal(p.el('status').textContent, 'Buzz to answer');
+  assert.equal(p.el('choosing').hidden, true);
   assert.equal(p.el('result').textContent, '');
   ws.receive({ type: 'state', view: snapshot({ revision: 11, board: { ...snapshot().board, selectionTurn: 2 } }) });
   assert.equal(p.buttons()[0].disabled, false);
@@ -147,7 +201,7 @@ test('disconnect discards commands and reconnect sends only identification until
 });
 
 test('acknowledgement timeout resynchronizes and never replays a Buzz', async () => {
-  const p = await phone(), ws = p.ready(undefined, snapshot({ board: null }));
+  const p = await phone(), ws = p.ready(undefined, snapshot({ board: null, phase: 'ShowingQuestion' }));
   p.el('buzz').click();
   assert.equal(ws.sent[1].type, 'buzz');
   p.advance(5000);
@@ -160,16 +214,17 @@ test('acknowledgement timeout resynchronizes and never replays a Buzz', async ()
 });
 
 test('a stalled close cannot delay recovery after a command timeout or affect the new socket', async () => {
-  const p = await phone(), first = p.ready(undefined, snapshot({ board: null }));
+  const p = await phone(), first = p.ready(undefined, snapshot({ board: null, phase: 'ShowingQuestion' }));
   first.stallClose = true;
   p.el('buzz').click();
   p.advance(5000);
   assert.equal(first.readyState, 2);
-  assert.equal(p.el('connection').textContent, 'Reconnecting…');
+  assert.equal(p.el('connection').textContent, 'Disconnected');
+  assert.match(p.el('result').textContent, /outcome uncertain/);
   assert.equal(p.el('skip').disabled, true);
   p.advance(500);
   assert.equal(p.sockets.length, 2);
-  const next = p.ready(undefined, snapshot({ board: null, revision: 6 }));
+  const next = p.ready(undefined, snapshot({ board: null, revision: 6, phase: 'ShowingQuestion' }));
   assert.deepEqual(next.sent.map(command => command.type), ['identify']);
   p.el('buzz').click();
   first.receive({ type: 'result', requestId: 1, revision: 7, outcome: 'accepted' });
@@ -203,7 +258,7 @@ test('Buzz remains immediate for Late Buzzes and reopening before the enabling s
   ws.receive({ type: 'result', requestId: 1, revision: 5, outcome: 'late_buzz' });
   assert.equal(p.el('result').textContent, 'Late Buzz recorded');
   assert.equal(p.el('buzz').disabled, false);
-  ws.receive({ type: 'state', view: snapshot({ revision: 6, board: null, status: 'New Buzz Window' }) });
+  ws.receive({ type: 'state', view: snapshot({ revision: 6, board: null, phase: 'ShowingQuestion' }) });
   assert.equal(p.el('result').textContent, '');
   p.el('buzz').click();
   assert.equal(ws.sent[2].requestId, 2);

@@ -1,6 +1,9 @@
 'use strict';
 (() => {
   const el = id => document.getElementById(id);
+  const connectionLabels = {
+    connected: 'Connected', connecting: 'Connecting…', reconnecting: 'Reconnecting…', disconnected: 'Disconnected'
+  };
   let playerId = null, socket = null;
   let identified = false, fresh = false, view = null, boardKey = null;
   let selectedTurn = null;
@@ -46,15 +49,25 @@
   }
   function render() {
     const online = connected();
-    el('connection').textContent = online ? 'Connected' : 'Reconnecting…';
-    if (view) {
-      el('greeting').textContent = view.player.name + ' · ' + view.player.score;
-      el('round').textContent = view.round || '';
-      el('status').textContent = view.status;
+    const connection = el('connection');
+    const state = online ? 'connected' : !socket ? 'disconnected' : attempt ? 'reconnecting' : 'connecting';
+    if (connection.dataset.state !== state) {
+      connection.dataset.state = state;
+      connection.textContent = connectionLabels[state];
     }
-    const board = view && view.board;
+    if (view) {
+      el('greeting').textContent = view.player.name;
+      el('score').textContent = String(view.player.score);
+      el('score').hidden = false;
+    }
+    const choosing = view?.phase === 'ChoosingQuestion';
+    const board = choosing ? view.board : null;
     el('board').hidden = !board;
-    el('question-controls').hidden = !!board;
+    const chooser = online && choosing && !board ? view.chooser : '';
+    el('choosing').hidden = !chooser;
+    if (el('chooser').textContent !== chooser) el('chooser').textContent = chooser;
+    // Keep Buzz in place from the reveal through any Late Buzz and reopened Buzz Window.
+    el('question-controls').hidden = !['RevealingQuestion', 'ShowingQuestion', 'PlayerAnswering'].includes(view?.phase);
     const key = JSON.stringify(board);
     // Keep price nodes and focus when only scores/status/revision change.
     if (key !== boardKey) {
@@ -106,7 +119,7 @@
     const uncertain = pending.size > 0;
     disconnect();
     el('result').textContent = message || (uncertain ?
-      'Connection lost. Command outcome uncertain. Refreshing state…' : 'Connection lost. Reconnecting…');
+      'Connection lost. Command outcome uncertain. Refreshing state…' : '');
     render();
     const delay = Math.min(10000, 500 * Math.pow(2, Math.min(attempt++, 5))) * (0.8 + Math.random() * 0.2);
     reconnectTimer = setTimeout(connect, delay);
@@ -164,8 +177,7 @@
         // the status of a more recent snapshot.
         if (!view || message.revision >= view.revision) {
           feedbackRevision = message.revision;
-          el('result').textContent = message.outcome === 'accepted' ?
-            (command.type === 'buzz' ? 'Buzzed!' : command.type === 'skip' ? 'Skipped!' : 'Question selected') :
+          el('result').textContent = message.outcome === 'accepted' ? '' :
             message.outcome === 'late_buzz' ? 'Late Buzz recorded' : (message.message || 'Command rejected');
         }
       } else if (message.type === 'error') {
@@ -208,6 +220,7 @@
       el('join-section').hidden = true;
       el('game').hidden = false;
       el('greeting').textContent = name;
+      el('score').hidden = true;
       el('result').textContent = '';
       connect();
       requestWakeLock();

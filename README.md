@@ -72,9 +72,10 @@ available price selects immediately. Other players see who is choosing. The host
 can also select; the first valid selection wins. Accepting an answer transfers
 the Chooser role to the Answering Player.
 
-Phones show scores, game status, and large Buzz and Skip controls. Players answer
-aloud; question content and answers remain on the desktop windows. Live status
-is advisory: the host engine decides whether each Buzz or Skip is eligible,
+The phone header shows the player's name, score and connection status. Large
+Buzz and Skip buttons appear as the question is revealed and stay visible while
+a player answers. Players answer aloud. Question content and answers remain on
+the desktop windows. The host engine decides whether each Buzz or Skip is eligible,
 including Late Buzzes while another player answers. Reaction Time is measured
 at the host, as described in [ADR 0001](docs/adr/0001-reaction-time-measured-at-host.md).
 

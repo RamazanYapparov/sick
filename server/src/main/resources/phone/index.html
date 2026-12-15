@@ -19,12 +19,20 @@
     <p id="join-error" role="alert"></p>
   </main>
   <div id="game" hidden>
-    <header><span id="greeting"></span><span id="connection" role="status"></span></header>
-    <p id="round"></p>
-    <p id="status" role="status"></p>
+    <header>
+      <div class="player">
+        <span id="greeting"></span>
+        <span id="score" hidden></span>
+      </div>
+      <span id="connection" role="status"></span>
+    </header>
+    <p id="choosing" role="status" hidden>
+      <strong id="chooser"></strong>
+      is choosing a question
+    </p>
     <p id="result" role="status"></p>
     <section id="board" aria-label="Choose a question" hidden></section>
-    <div id="question-controls">
+    <div id="question-controls" hidden>
       <button id="skip" type="button">SKIP</button>
       <button id="buzz" type="button">BUZZ!</button>
     </div>

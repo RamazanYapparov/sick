@@ -10,27 +10,84 @@
   let feedbackRevision = -1;
   let requestId = 0, attempt = 0, reconnectTimer = null, handshakeTimer = null;
   const pending = new Map();
-  let wakeLock = null, wakeLockRequesting = false;
+  let keepAwake = false, screenSession = null, screenRetry = null;
+  const video = el('screen-stream');
 
-  async function requestWakeLock() {
-    if (!playerId || document.visibilityState !== 'visible' || wakeLockRequesting || !navigator.wakeLock) return;
-    if (wakeLock && !wakeLock.released) return;
-    wakeLockRequesting = true;
-    try {
-      wakeLock = await navigator.wakeLock.request('screen');
-      if (!playerId) await wakeLock.release();
-      else wakeLock.addEventListener('release', () => {
-        if (playerId) setTimeout(requestWakeLock, 2000);
-      });
-    } catch (_) {
-      if (playerId) setTimeout(requestWakeLock, 2000);
-    } finally { wakeLockRequesting = false; }
-  }
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && playerId) {
-      requestWakeLock();
-      if (!socket || socket.readyState === WebSocket.CLOSED) connect();
+  function releaseScreen() {
+    clearTimeout(screenRetry);
+    const session = screenSession;
+    screenSession = null;
+    if (session?.lock && !session.lock.released) session.lock.release().catch(() => {});
+    if (session?.stream) {
+      clearInterval(session.frames);
+      video.pause();
+      video.srcObject = null;
+      video.hidden = true;
+      for (const track of session.stream.getTracks()) track.stop();
     }
+  }
+
+  function stopKeepingAwake() {
+    keepAwake = false;
+    releaseScreen();
+  }
+
+  function retryScreen(session, delay = 2000) {
+    if (screenSession !== session) return;
+    releaseScreen();
+    screenRetry = setTimeout(requestScreen, delay);
+  }
+
+  async function requestScreen() {
+    if (!keepAwake || screenSession || document.visibilityState !== 'visible') return;
+    clearTimeout(screenRetry);
+    const session = {};
+    screenSession = session;
+    const retry = () => retryScreen(session);
+    try {
+      if (navigator.wakeLock?.request) {
+        const lock = await navigator.wakeLock.request('screen');
+        // The tab may have been hidden or the game replaced during the request.
+        if (screenSession !== session) return await lock.release();
+        session.lock = lock;
+        lock.addEventListener('release', retry);
+        if (lock.released) retry();
+        return;
+      }
+
+      // LAN HTTP lacks Screen Wake Lock. Chromium keeps a playing MediaStream
+      // awake on a visible page. Generate just one solid frame per second locally.
+      const canvas = document.createElement('canvas');
+      if (!canvas.captureStream) return;
+      canvas.width = canvas.height = 8;
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#17243b';
+      const paint = () => context.fillRect(0, 0, canvas.width, canvas.height);
+      session.stream = canvas.captureStream();
+      session.stream.getVideoTracks()[0].addEventListener('ended', retry);
+      video.muted = true;
+      video.hidden = false;
+      video.srcObject = session.stream;
+      paint();
+      session.frames = setInterval(paint, 1000);
+      await video.play();
+    } catch (_) {
+      // A browser may require another user gesture. Never block joining or Buzz.
+      if (navigator.wakeLock?.request) retryScreen(session, 15000);
+      else if (screenSession === session) releaseScreen();
+    }
+  }
+
+  video.addEventListener('pause', () => {
+    if (video.paused && screenSession?.stream) retryScreen(screenSession);
+  });
+  document.addEventListener('click', requestScreen);
+  window.addEventListener('pagehide', releaseScreen);
+  window.addEventListener('pageshow', requestScreen);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return releaseScreen();
+    requestScreen();
+    if (playerId && (!socket || socket.readyState === WebSocket.CLOSED)) connect();
   });
 
   function connected() {
@@ -131,7 +188,7 @@
     view = null;
     boardKey = null;
     el('board').replaceChildren();
-    if (wakeLock && !wakeLock.released) wakeLock.release();
+    stopKeepingAwake();
     el('game').hidden = true;
     el('join-section').hidden = false;
     el('join-btn').disabled = false;
@@ -161,6 +218,7 @@
         if (fresh && view && message.view.revision <= view.revision) return;
         if (!fresh || message.view.revision > feedbackRevision) el('result').textContent = '';
         view = message.view;
+        if (view.phase === 'GameOver') stopKeepingAwake();
         fresh = true;
         attempt = 0;
         clearTimeout(handshakeTimer);
@@ -210,6 +268,9 @@
     if (!name || el('join-btn').disabled) return;
     el('join-btn').disabled = true;
     el('join-error').textContent = '';
+    // Start playback inside the JOIN gesture, before the network round trip.
+    keepAwake = el('keep-awake').checked;
+    requestScreen();
     try {
       const response = await fetch('/join', {
         method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -223,8 +284,8 @@
       el('score').hidden = true;
       el('result').textContent = '';
       connect();
-      requestWakeLock();
     } catch (error) {
+      stopKeepingAwake();
       el('join-error').textContent = error.message || 'Connection lost';
       el('join-btn').disabled = false;
     }

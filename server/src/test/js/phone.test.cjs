@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const script = readFileSync(resolve(__dirname, '../../main/resources/phone/phone.js'), 'utf8');
 
 // Small DOM/socket harness runs the shipped client without a frontend toolchain.
-async function phone() {
+async function phone({ wakeLock, keepAwake = true, setup } = {}) {
   const elements = new Map(), sockets = [], timers = new Map();
   let now = 0, timerId = 0;
   class Element {
@@ -40,13 +40,17 @@ async function phone() {
     finishClose() { this.readyState = WebSocket.CLOSED; this.onclose?.(); }
   }
   const context = {
-    document, navigator: {}, WebSocket, location: { protocol: 'http:', host: 'localhost:8080' }, URLSearchParams,
+    document, window: new Element(), navigator: { wakeLock }, WebSocket, location: { protocol: 'http:', host: 'localhost:8080' }, URLSearchParams,
     fetch: async () => ({ ok: true, json: async () => ({ playerId: 'alice-id' }) }),
     setTimeout(fn, delay) { const id = ++timerId; timers.set(id, { at: now + delay, fn }); return id; },
-    clearTimeout(id) { timers.delete(id); }
+    setInterval(fn, delay) { const id = ++timerId; timers.set(id, { at: now + delay, fn, delay }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    clearInterval(id) { timers.delete(id); }
   };
-  vm.runInNewContext(script, context);
   const el = id => document.getElementById(id);
+  el('keep-awake').checked = keepAwake;
+  setup?.(context, el);
+  vm.runInNewContext(script, context);
   el('name-input').value = 'Alice';
   await el('join-form').events.submit({ preventDefault() {} });
   const ready = (ws = sockets.at(-1), view = snapshot()) => { ws.open(); ws.receive({ type: 'ready', version: 1 }); ws.receive({ type: 'state', view }); return ws; };
@@ -55,12 +59,132 @@ async function phone() {
     for (;;) {
       const next = [...timers.entries()].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
       if (!next) break;
-      now = next[1].at; timers.delete(next[0]); next[1].fn();
+      const [id, timer] = next;
+      now = timer.at;
+      if (timer.delay) timer.at += timer.delay;
+      else timers.delete(id);
+      timer.fn();
     }
     now = until;
   }
-  return { el, ready, sockets, advance, document, buttons: () => el('board').querySelectorAll('button') };
+  return { el, ready, sockets, advance, document, window: context.window, buttons: () => el('board').querySelectorAll('button') };
 }
+
+function installStream(context, el) {
+  const video = el('screen-stream');
+  video.frames = 0;
+  video.play = async () => { video.paused = false; };
+  video.pause = () => { video.paused = true; video.events.pause(); };
+  const create = context.document.createElement;
+  context.document.createElement = tag => {
+    if (tag !== 'canvas') return create(tag);
+    const track = create('track');
+    track.stop = () => { track.stopped = true; };
+    return {
+      getContext: () => ({ fillRect() { video.frames++; } }),
+      captureStream: () => ({ getTracks: () => [track], getVideoTracks: () => [track] })
+    };
+  };
+}
+
+test('LAN HTTP starts a silent stream on JOIN, suspends while hidden and stops on GameOver', async () => {
+  let playingAtJoin;
+  const p = await phone({ setup(context, el) {
+    installStream(context, el);
+    const join = context.fetch;
+    context.fetch = () => { playingAtJoin = el('screen-stream').paused === false; return join(); };
+  } });
+  const ws = p.ready(), video = p.el('screen-stream');
+  assert.equal(playingAtJoin, true);
+  assert.equal(video.muted, true);
+  const track = video.srcObject.getTracks()[0];
+  p.advance(2000);
+  assert.equal(video.frames, 3);
+  p.document.visibilityState = 'hidden';
+  p.document.events.visibilitychange();
+  assert.ok(track.stopped);
+  p.advance(3000);
+  assert.equal(video.frames, 3);
+  p.document.visibilityState = 'visible';
+  p.document.events.visibilitychange();
+  const resumed = video.srcObject;
+  assert.ok(resumed);
+  p.document.events.click();
+  assert.equal(video.srcObject, resumed);
+  ws.receive({ type: 'state', view: snapshot({ revision: 6, phase: 'GameOver', board: null }) });
+  assert.ok(resumed.getTracks()[0].stopped);
+  p.document.events.click();
+  p.advance(3000);
+  assert.equal(video.srcObject, null);
+});
+
+test('a blocked stream retries on a gesture, recovers from pause and never outlives removal', async () => {
+  const p = await phone({ setup(context, el) {
+    installStream(context, el);
+    const video = el('screen-stream'), play = video.play;
+    video.play = async () => { video.play = play; throw new Error('gesture required'); };
+  } });
+  const ws = p.ready(), video = p.el('screen-stream');
+  assert.equal(video.srcObject, null);
+  p.document.events.click();
+  assert.equal(video.paused, false);
+  video.pause();
+  assert.equal(video.srcObject, null);
+  p.advance(2000);
+  assert.equal(video.paused, false);
+  video.srcObject.getTracks()[0].events.ended();
+  ws.receive({ type: 'sessionEnded', reason: 'player_gone' });
+  p.advance(3000);
+  assert.equal(video.srcObject, null);
+});
+
+test('failed join and opting out leave no video or wake lock', async () => {
+  const failed = await phone({ setup(context, el) {
+    installStream(context, el);
+    context.fetch = async () => { throw new Error('offline'); };
+  } });
+  failed.document.events.click();
+  assert.equal(failed.el('screen-stream').srcObject, null);
+  const off = await phone({ keepAwake: false, setup: installStream });
+  off.ready();
+  off.document.events.click();
+  assert.equal(off.el('screen-stream').frames, 0);
+});
+
+test('native screen lock is preferred, reacquired on release and stale requests are released', async () => {
+  const requests = [];
+  const p = await phone({ setup: installStream, wakeLock: { request(type) {
+    return new Promise(resolve => requests.push({ type, resolve }));
+  } } });
+  const ws = p.ready();
+  function grant(index) {
+    const lock = {
+      addEventListener(type, fn) { this.onRelease = fn; },
+      async release() { this.released = true; this.onRelease?.(); }
+    };
+    requests[index].resolve(lock);
+    return lock;
+  }
+  assert.equal(requests[0].type, 'screen');
+  p.document.events.click();
+  assert.equal(requests.length, 1);
+  const first = grant(0);
+  await new Promise(setImmediate);
+  await first.release();
+  p.advance(2000);
+  assert.equal(requests.length, 2);
+  p.window.events.pagehide();
+  p.window.events.pageshow();
+  const current = grant(2), stale = grant(1);
+  await new Promise(setImmediate);
+  assert.equal(stale.released, true);
+  assert.equal(current.released, undefined);
+  ws.receive({ type: 'sessionEnded', reason: 'session_replaced' });
+  p.advance(2000);
+  assert.equal(current.released, true);
+  assert.equal(requests.length, 3);
+  assert.equal(p.el('screen-stream').frames, 0);
+});
 function snapshot(overrides = {}) {
   return {
     revision: 5, phase: 'ChoosingQuestion', round: 'Round 1', chooser: 'Alice',

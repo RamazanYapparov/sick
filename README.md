@@ -79,6 +79,15 @@ the desktop windows. The host engine decides whether each Buzz or Skip is eligib
 including Late Buzzes while another player answers. Reaction Time is measured
 at the host, as described in [ADR 0001](docs/adr/0001-reaction-time-measured-at-host.md).
 
+**Keep screen on during play** is checked by default on the join page. Leave the
+game tab visible. The phone uses the [Screen Wake Lock API](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API)
+where available. On a LAN HTTP address, it instead plays a muted video stream
+generated on the phone from a solid colour. This relies on
+[Chromium's video wake behaviour](https://chromium.googlesource.com/chromium/src/+/main/third_party/blink/renderer/core/html/media/video_wake_lock.cc)
+and needs no camera, microphone or network traffic. It stops while the tab is
+hidden and when the game ends. Browser or battery settings can still let the
+screen turn off. Uncheck the option before joining to save battery.
+
 The phone reconnects automatically after a temporary connection loss. Commands
 are never saved or replayed: if an acknowledgement is lost, the page refreshes
 game state. Removal, reset, or loading another Pack returns the phone to joining.

@@ -36,7 +36,10 @@ class PageRouteTest {
     fun `phone assets are served locally with WebSocket commands`() = testApplication {
         application { installPageRoute() }
 
-        assertTrue(client.get("/").bodyAsText().contains("/phone.js"))
+        val html = client.get("/").bodyAsText()
+        assertTrue(html.contains("/phone.js"))
+        assertTrue(html.contains("""id="keep-awake" type="checkbox" checked"""))
+        assertTrue(html.contains("""<video id="screen-stream" muted playsinline"""))
         val script = client.get("/phone.js")
         assertEquals(HttpStatusCode.OK, script.status)
         assertTrue(script.bodyAsText().contains("/ws"))

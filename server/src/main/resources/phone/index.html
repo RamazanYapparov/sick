@@ -14,10 +14,12 @@
     <form id="join-form" action="/join" method="post">
       <label for="name-input">Your name</label>
       <input id="name-input" name="name" type="text" maxlength="60" autocomplete="off" required>
+      <label class="screen-option"><input id="keep-awake" type="checkbox" checked> Keep screen on during play</label>
       <button id="join-btn" type="submit">JOIN</button>
     </form>
     <p id="join-error" role="alert"></p>
   </main>
+  <video id="screen-stream" muted playsinline disablepictureinpicture disableremoteplayback aria-hidden="true" hidden></video>
   <div id="game" hidden>
     <header>
       <div class="player">

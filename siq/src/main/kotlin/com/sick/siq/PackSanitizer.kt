@@ -12,7 +12,9 @@ internal fun Package.sanitizeForSimpleMode(): Package {
                     RoundType.Simple -> theme.questions
                     RoundType.Final -> if (theme.name.isBlank()) emptyList() else theme.questions.take(1)
                 }
-                val questions = candidates.filter { it.type is Question.Type.Simple }
+                val questions = candidates.filter {
+                    it.type == Question.Type.Simple || (round.type == RoundType.Simple && it.type == Question.Type.Stake)
+                }
                 if (questions.isEmpty()) null else theme.copy(questions = questions)
             }
             if (themes.isEmpty()) null else round.copy(themes = themes)

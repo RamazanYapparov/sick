@@ -398,6 +398,123 @@ test('confirmed removal returns to joining and cancels reconnection', async () =
   assert.equal(p.sockets.length, 1);
 });
 
+function auctionView(revision, fields = {}, overrides = {}) {
+  const auction = { stage: 'BIDDING', turnId: 'opening', bidder: 'Alice', remaining: 30,
+    minimum: 100, maximum: 550, step: 100, canPass: false, ...fields };
+  return snapshot({ revision, phase: 'Auction', board: null, auction, status: 'Your turn to bid',
+    actions: { bid: !!auction.turnId, pass: auction.canPass }, ...overrides });
+}
+
+test('auction edits stay local across ticks and pause; only Bid sends the chosen amount', async () => {
+  const p = await phone(), ws = p.ready(undefined, auctionView(5));
+  const input = p.el('bid-amount'), bid = p.el('bid'), pass = p.el('pass');
+  assert.ok(p.el('question-controls').hidden && !pass.hidden && pass.disabled);
+  pass.click();
+  assert.equal(ws.sent.length, 1);
+  assert.equal(input.value, '100');
+  assert.ok(p.el('bid-minus').disabled);
+  p.el('bid-plus').click();
+  assert.equal(input.value, '200');
+  for (const value of ['99', '150', '200.0', '1e2', '600']) {
+    input.value = value;
+    input.events.input();
+    assert.ok(bid.disabled);
+  }
+  input.value = '300';
+  input.events.input();
+  ws.receive({ type: 'state', view: auctionView(6, { remaining: 29 }) });
+  ws.receive({ type: 'state', view: auctionView(7, { remaining: 29 }, { paused: true, actions: {} }) });
+  assert.ok(input.disabled && bid.disabled && p.el('bid-plus').disabled && p.el('bid-all-in').disabled);
+  bid.click();
+  ws.receive({ type: 'state', view: auctionView(8, { remaining: 29 }) });
+  assert.equal(input.value, '300');
+  p.el('bid-all-in').click();
+  assert.equal(input.value, '550');
+  p.el('bid-minus').click();
+  assert.equal(input.value, '500');
+  input.value = '550';
+  input.events.input();
+  assert.equal(ws.sent.length, 1);
+  bid.click();
+  assert.deepEqual(ws.sent[1], { type: 'bid', requestId: 1, turnId: 'opening', amount: 550 });
+  ws.receive({ type: 'result', requestId: 1, outcome: 'accepted', revision: 10 });
+  ws.receive({ type: 'state', view: auctionView(9) });
+  bid.click();
+  assert.equal(ws.sent.length, 2);
+});
+
+test('All in only needs confirmation, Pass and Bid lock each other for exactly one turn', async () => {
+  const turn = { turnId: 'second', minimum: 550, canPass: true, leader: 'Bob', bid: 500, allIn: true };
+  const p = await phone(), ws = p.ready(undefined, auctionView(5, turn));
+  const input = p.el('bid-amount'), bid = p.el('bid'), pass = p.el('pass');
+  assert.equal(input.value, '550');
+  assert.ok(input.readOnly && p.el('bid-minus').disabled && p.el('bid-plus').disabled);
+  assert.equal(ws.sent.length, 1);
+  bid.click();
+  pass.click();
+  assert.equal(ws.sent.length, 2);
+  ws.receive({ type: 'result', requestId: 1, outcome: 'rejected', revision: 5 });
+  pass.click();
+  bid.click();
+  assert.deepEqual(ws.sent[2], { type: 'pass', requestId: 2, turnId: 'second' });
+  assert.equal(ws.sent.length, 3);
+  ws.receive({ type: 'result', requestId: 2, outcome: 'accepted', revision: 6 });
+  assert.ok(bid.disabled && pass.disabled);
+});
+
+test('auction reconnect discards drafts and delayed results cannot lock a new circuit', async () => {
+  const p = await phone(), first = p.ready(undefined, auctionView(5));
+  p.el('bid-plus').click();
+  first.close();
+  assert.ok(p.el('auction').hidden && p.el('bid').disabled);
+  p.advance(500);
+  const ws = p.ready(undefined, auctionView(6));
+  assert.equal(ws.sent.length, 1);
+  assert.equal(p.el('bid-amount').value, '100');
+  p.el('bid').click();
+  ws.receive({ type: 'state', view: auctionView(11, { turnId: 'again', minimum: 300, canPass: true }) });
+  ws.receive({ type: 'result', requestId: 1, outcome: 'accepted', revision: 7 });
+  assert.equal(p.el('bid-amount').value, '300');
+  p.el('bid').click();
+  assert.deepEqual(ws.sent[2], { type: 'bid', requestId: 2, turnId: 'again', amount: 300 });
+  ws.close();
+  p.advance(500);
+  const restored = p.ready(undefined, auctionView(12, { turnId: null, bidder: 'Bob' }, { status: 'Bob is bidding' }));
+  assert.equal(restored.sent.length, 1);
+  assert.ok(p.el('bid-controls').hidden);
+});
+
+test('a passed player sees public auction state through the direct answer without any game controls', async () => {
+  const p = await phone(), ws = p.ready(undefined, auctionView(5, { canPass: true, turnId: 'turn' }));
+  p.el('pass').click();
+  const publicState = { turnId: null, bidder: '<Bob>', leader: 'Carol', bid: 300, remaining: 19 };
+  ws.receive({ type: 'state', view: auctionView(6, publicState, { status: '<Bob> is bidding' }) });
+  assert.equal(p.el('auction-status').textContent, '<Bob> is bidding');
+  assert.equal(p.el('auction-clock').textContent, '19 s');
+  assert.equal(p.el('auction-lead-label').textContent, 'Leading');
+  assert.equal(p.el('auction-leader').textContent, 'Carol');
+  assert.equal(p.el('auction-bid').textContent, '300');
+  assert.ok(p.el('auction-all-in').hidden);
+  assert.ok(p.el('bid-controls').hidden && p.el('bid').disabled && p.el('pass').disabled);
+  const winner = { ...publicState, bidder: null, leader: '<Bob>', bid: 400, allIn: true, stage: 'WINNER', remaining: 3 };
+  ws.receive({ type: 'state', view: auctionView(7, winner, { status: 'Auction won' }) });
+  assert.equal(p.el('auction-lead-label').textContent, 'Winner');
+  assert.equal(p.el('auction-leader').textContent, '<Bob>');
+  assert.equal(p.el('auction-bid').textContent, '400');
+  assert.equal(p.el('auction-all-in').hidden, false);
+  ws.receive({ type: 'state', view: auctionView(8, { ...winner, stage: 'ANSWER', remaining: 25 },
+    { phase: 'PlayerAnswering', status: '<Bob> is answering' }) });
+  assert.equal(p.el('auction-status').textContent, '<Bob> is answering');
+  assert.ok(p.el('question-controls').hidden && p.el('choice').hidden && p.el('point').hidden);
+  p.el('buzz').click();
+  p.el('skip').click();
+  assert.equal(ws.sent.length, 2);
+  ws.receive({ type: 'state', view: snapshot({ revision: 9, phase: 'ShowingQuestion', board: null }) });
+  assert.ok(p.el('auction').hidden);
+  assert.equal(p.el('question-controls').hidden, false);
+  assert.equal(p.el('buzz').disabled, false);
+});
+
 function finalView(revision, fields = {}, phase = 'FinalAnswering') {
   return snapshot({ revision, phase, board: null, chooser: null, status: phase,
     actions: { draft: true, submit: true, confirmStake: true, removeTheme: true },
@@ -525,6 +642,16 @@ function checkRadio(input) {
   input.checked = true;
   input.events.change();
 }
+
+test('auction winner gets a direct choice without Buzz or another bid', async () => {
+  const p = await phone(), ws = p.ready(undefined, auctionView(5, { turnId: null, stage: 'WINNER' }));
+  assert.ok(p.el('choice').hidden && p.el('bid-controls').hidden);
+  ws.receive({ type: 'state', view: { ...choiceView(6), auction: { stage: 'ANSWER', leader: 'Alice', bid: 400 } } });
+  assert.ok(p.el('auction').hidden && p.el('question-controls').hidden);
+  checkRadio(p.el('choice-options').querySelectorAll('input')[1]);
+  p.el('submit-choice').click();
+  assert.deepEqual(ws.sent[1], { type: 'submit', requestId: 1, questionId: 'q', attemptId: 'a', optionId: 1 });
+});
 
 test('choice stays local through ticks and pause, pending and accepted submits cannot repeat', async () => {
   const p = await phone(), ws = p.ready(undefined, choiceView(5));

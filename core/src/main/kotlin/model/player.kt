@@ -11,7 +11,7 @@ data class Player(
     val stats: PlayerStats = PlayerStats(),
 )
 
-/** Game totals. Final answers count for accuracy but have no Reaction Time. */
+/** Game totals. Auction and final answers count for accuracy but have no Reaction Time. */
 data class PlayerStats(
     val correct: Int = 0,
     val wrong: Int = 0,

@@ -29,6 +29,46 @@ class PointAnswerTest {
         assertEquals(setOf("questionId", "attemptId", "locked", "imageRef"), view["point"].fieldNames().asSequence().toSet())
     }
 
+    @Test fun `auction grants no image before reveal or to observers and skipping revokes it immediately`() = testApplication {
+        val engine = phoneEngine(target, questionType = Question.Type.Stake)
+        val (alice, bob) = engine.state.players.map { it.id }
+        engine.process(AdjustPlayerScore(bob, 300))
+        engine.choose()
+        engine.process(QuestionSelected(phoneQuestionIds.first()))
+        val connections = PhoneConnections(engine)
+        val winner = connections.open()
+        val observer = connections.open()
+        var loads = 0
+        application { installPointImageRoute(connections) { loads++; png } }
+        for (stage in listOf("BIDDING", "WINNER")) {
+            val snapshot = engine.snapshot()
+            assertEquals(stage, snapshot.state.auction!!.stage.name)
+            for (phone in listOf(winner.view(snapshot, bob)!!, observer.view(snapshot, alice)!!)) {
+                assertNull(phone.point)
+                assertFalse(phone.actions.submit)
+                assertFalse(phoneJson.writeValueAsString(phone).contains("SECRET"))
+            }
+            val turn = snapshot.state.auction!!.turnId
+            assertEquals(HttpStatusCode.NotFound, client.get("/point-image/$turn").status)
+            if (stage == "BIDDING") engine.process(AuctionBid(bob, turn, 200))
+            else engine.process(AuctionExpired(turn))
+        }
+        assertEquals(0, loads)
+        assertNull(observer.view(engine.snapshot(), alice)!!.point)
+        val point = winner.view(engine.snapshot(), bob)!!.point!!
+        val path = "/point-image/${point.imageRef}"
+        assertEquals(HttpStatusCode.OK, client.get(path).status)
+        engine.process(PauseTimer)
+        val paused = winner.view(engine.snapshot(), bob)!!
+        assertEquals(point.imageRef, paused.point!!.imageRef)
+        assertFalse(paused.actions.submit)
+        engine.process(ResumeTimer)
+        engine.process(SkipQuestion)
+        assertEquals(HttpStatusCode.NotFound, client.get(path).status)
+        assertEquals(1, loads)
+        connections.close()
+    }
+
     @Test fun `only the winning socket gets an image and stale references fail before the next snapshot`() = testApplication {
         val engine = phoneEngine(target)
         val (a, b) = engine.state.players.map { it.id }

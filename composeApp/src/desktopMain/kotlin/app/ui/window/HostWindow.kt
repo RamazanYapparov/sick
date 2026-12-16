@@ -14,6 +14,7 @@ import app.ui.theme.Palette
 import app.session.DesktopSessionController
 import app.state.HostSession
 import app.state.HostView
+import app.state.Panel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -78,7 +79,7 @@ internal fun HostWindowContent(controller: DesktopSessionController, view: HostV
                 }
 
                 // Host answer right below the question board
-                HostAnswerCard(view.answerSummary, view.answerImages)
+                if (view.panel !is Panel.Auction) HostAnswerCard(view.answerSummary, view.answerImages)
 
                 PhaseControls(controls = view.controls, controller = controller)
 

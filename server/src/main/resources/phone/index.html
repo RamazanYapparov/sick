@@ -34,6 +34,26 @@
       is choosing a question
     </p>
     <p id="result" role="status"></p>
+    <section id="auction" aria-label="Auction" hidden>
+      <div class="auction-heading">Auction <span id="auction-clock" role="timer"></span></div>
+      <h2 id="auction-status" role="status"></h2>
+      <div id="auction-lead" hidden>
+        <div id="auction-lead-label"></div>
+        <strong id="auction-leader"></strong>
+        <div class="auction-bid-row">
+          <span id="auction-bid"></span>
+          <span id="auction-all-in" hidden>All in</span>
+        </div>
+      </div>
+      <div id="bid-controls" hidden>
+        <button id="bid-minus" type="button" aria-label="Decrease bid">−</button>
+        <input id="bid-amount" type="text" inputmode="numeric" maxlength="10" autocomplete="off" aria-label="Bid amount">
+        <button id="bid-plus" type="button" aria-label="Increase bid">+</button>
+        <button id="pass" type="button">Pass</button>
+        <button id="bid-all-in" type="button">All in</button>
+        <button id="bid" type="button">Bid</button>
+      </div>
+    </section>
     <section id="final" hidden>
       <h2 id="final-status" role="status"></h2>
       <div id="final-themes"></div>

@@ -2,6 +2,7 @@ package com.sick.server.phone
 
 import com.sick.engine.EngineSnapshot
 import com.sick.model.Answer
+import com.sick.model.AuctionStage
 import com.sick.model.canBuzz
 import com.sick.model.GameState
 import com.sick.model.ReviewStage
@@ -28,7 +29,21 @@ data class PhoneChoice(
 )
 data class PhoneActions(
     val buzz: Boolean, val skip: Boolean, val select: Boolean,
+    val bid: Boolean, val pass: Boolean,
     val removeTheme: Boolean, val confirmStake: Boolean, val draft: Boolean, val submit: Boolean,
+)
+data class PhoneAuction(
+    val stage: AuctionStage,
+    val leader: String?,
+    val bid: Int?,
+    val allIn: Boolean,
+    val bidder: String?,
+    val remaining: Int?,
+    val turnId: UUID?,
+    val minimum: Int?,
+    val maximum: Int?,
+    val step: Int?,
+    val canPass: Boolean,
 )
 data class PhoneFinalTheme(val id: Int, val name: String)
 data class PhoneFinal(
@@ -51,6 +66,7 @@ data class PhoneView(
     val paused: Boolean,
     val actions: PhoneActions,
     val board: PhoneBoard?,
+    val auction: PhoneAuction?,
     val finalRound: PhoneFinal?,
     val choice: PhoneChoice?,
     val point: PhonePoint?,
@@ -61,10 +77,12 @@ fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
     val (state, phase) = snapshot
     val player = state.findPlayer(playerId) ?: return null
     val choosing = phase == GamePhase.ChoosingQuestion && state.activePlayerId == playerId
-    val duringQuestion = phase == GamePhase.ShowingQuestion || phase == GamePhase.PlayerAnswering
-    val role = when (playerId) {
-        state.answeringPlayerId -> "answering"
-        state.activePlayerId -> "chooser"
+    val auction = state.auctionView(playerId)
+    val bidding = auction?.turnId != null && !state.isTimerPaused
+    val duringQuestion = auction == null && (phase == GamePhase.ShowingQuestion || phase == GamePhase.PlayerAnswering)
+    val role = when {
+        phase == GamePhase.PlayerAnswering && playerId == state.answeringPlayerId -> "answering"
+        playerId == state.activePlayerId -> "chooser"
         else -> "player"
     }
     val final = state.finalView(playerId)
@@ -73,6 +91,9 @@ fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
     val editing = final?.draft != null && !state.isTimerPaused
     val status = when {
         state.isTimerPaused -> "Paused"
+        auction?.stage == AuctionStage.TIE -> "The host is choosing the next bidder"
+        auction?.stage == AuctionStage.BIDDING -> if (bidding) "Your turn to bid" else "${auction.bidder} is bidding"
+        auction?.stage == AuctionStage.WINNER -> "Auction won"
         point != null -> if (point.locked) "Answer submitted" else "Mark a spot"
         choice?.verdict == "correct" -> "Correct"
         choice?.verdict == "wrong" -> "Wrong"
@@ -108,10 +129,12 @@ fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
             skip = phase == GamePhase.ShowingQuestion && !state.isTimerPaused &&
                 playerId !in state.failedBuzzPlayerIds && playerId !in state.skipVotePlayerIds,
             select = choosing,
+            bid = bidding, pass = bidding && auction?.canPass == true,
             removeTheme = !state.isTimerPaused && !final?.themes.isNullOrEmpty(),
             confirmStake = !state.isTimerPaused && final?.limit != null && !final.confirmed,
             draft = editing, submit = !state.isTimerPaused && (editing || choice?.locked == false || point?.locked == false),
         ),
+        auction = auction,
         finalRound = final,
         choice = choice,
         point = point,
@@ -120,6 +143,28 @@ fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
         }.map { theme ->
             PhoneTheme(theme.name, theme.questions.map { PhoneQuestion(it.id.toString(), it.price, it.id in state.playedQuestionIds) })
         }) else null,
+    )
+}
+
+private fun GameState.auctionView(id: UUID): PhoneAuction? {
+    val a = auction ?: return null
+    val bidding = a.stage == AuctionStage.BIDDING && a.bidderId == id
+    return PhoneAuction(
+        stage = a.stage,
+        leader = a.leaderId?.let(::findPlayer)?.name,
+        bid = a.bid,
+        allIn = a.allIn,
+        bidder = a.bidderId?.let(::findPlayer)?.name,
+        remaining = when (a.stage) {
+            AuctionStage.RESULT -> null
+            AuctionStage.ANSWER -> answerTimerRemaining.takeIf { answerAttempt?.point == null }
+            else -> timerRemaining
+        },
+        turnId = if (bidding) a.turnId else null,
+        minimum = if (bidding) a.minimum else null,
+        maximum = if (bidding) a.maximum else null,
+        step = if (bidding) a.step else null,
+        canPass = bidding && a.canPass,
     )
 }
 

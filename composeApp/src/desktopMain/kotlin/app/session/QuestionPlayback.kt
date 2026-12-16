@@ -10,6 +10,8 @@ import com.sick.engine.GameTimer
 import com.sick.event.AnswerShown
 import com.sick.event.AnswerTimerExpired
 import com.sick.event.AnswerTimerTick
+import com.sick.event.AuctionExpired
+import com.sick.event.AuctionTick
 import com.sick.event.FinalTick
 import com.sick.event.GameEvent
 import com.sick.event.HostAccepted
@@ -32,6 +34,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 private val logger = KotlinLogging.logger {}
 
@@ -83,7 +86,7 @@ class QuestionPlayback(
         val generations = java.util.concurrent.atomic.AtomicInteger()
         const val TIMER_OFFSET_SECONDS = 3
         const val REVEAL_DELAY_MS = 3_000L
-        const val ANSWER_DELAY_MS = 4_000L
+        const val ANSWER_DELAY_SECONDS = 4
         const val REJECTED_OPTION_MS = 2_000L
     }
 
@@ -96,6 +99,8 @@ class QuestionPlayback(
         name = "question-timer",
     )
     private var answerTimer: GameTimer? = null
+    private var auctionTimer: GameTimer? = null
+    private var answerDelayRemaining = 0
     private var finalClock: Job? = null
     private var delayJob: Job? = null
 
@@ -106,19 +111,23 @@ class QuestionPlayback(
     private var track: Track? = null
     private var generation = 0
     private var mediaHold = false
+    private var endedWhilePaused = false
     private var feedback: AnswerFeedback? = null
     private var closed = false
 
     val view: PlaybackView
         get() {
-            val isQuestion = phase == GamePhase.ShowingQuestion || phase == GamePhase.FinalAnswering
+            val answering = phase == GamePhase.PlayerAnswering
+            val isQuestion = phase == GamePhase.ShowingQuestion || phase == GamePhase.FinalAnswering ||
+                (answering && state.auction != null)
             val current = track
-            val paused = phase == GamePhase.PlayerAnswering || phase == GamePhase.ShowingRejectedOption || state.isTimerPaused
+            val paused = (answering && state.auction == null) || phase == GamePhase.ShowingRejectedOption || state.isTimerPaused
             return PlaybackView(
                 items = items,
                 media = current?.let { MediaSlot(it.index, generation, paused = paused && !it.ended) },
-                canSkipMedia = (isQuestion || phase == GamePhase.ShowingFinalAnswer) && current?.ended == false,
-                canReplayMedia = isQuestion && !state.isTimerPaused && !mediaHold && queueSize > 0,
+                canSkipMedia = (isQuestion || phase == GamePhase.ShowingFinalAnswer) && current?.ended == false &&
+                    !(state.auction != null && state.isTimerPaused),
+                canReplayMedia = isQuestion && !state.isTimerPaused && !mediaHold && !state.auctionMediaHold && queueSize > 0,
                 feedback = feedback,
             )
         }
@@ -137,6 +146,19 @@ class QuestionPlayback(
             HostSkippedAnswer, is RejectedOptionShown -> null
             // A skip or question timeout can reveal the answer without judging anyone.
             else -> if (phase == GamePhase.ShowingAnswer && transition.previousPhase != phase) null else feedback
+        }
+        if (phase == GamePhase.Auction) {
+            if (phase != transition.previousPhase) {
+                feedback = null
+                stopTimers()
+                delayJob?.cancel()
+                clearMedia()
+            }
+            if (state.auction?.turnId != transition.previousState.auction?.turnId ||
+                state.isTimerPaused != transition.previousState.isTimerPaused) {
+                syncAuctionClock()
+            }
+            return
         }
         if (phase is GamePhase.Final) {
             feedback = null
@@ -163,12 +185,23 @@ class QuestionPlayback(
         }
         when (transition.event) {
             is SubmitPoint -> answerTimer?.stop()
+            QuestionRevealed -> if (phase == GamePhase.PlayerAnswering) startAnswerTimer()
             PauseTimer -> {
-                questionTimer.stop()
-                answerTimer?.stop()
+                stopTimers()
+                delayJob?.cancel()
             }
-            ResumeTimer -> if (phase == GamePhase.PlayerAnswering) startAnswerTimer()
-                else startQuestionTimerIfDue(offsetSeconds = 0)
+            ResumeTimer -> {
+                if (endedWhilePaused) {
+                    endedWhilePaused = false
+                    // Advance the slot before publishing this transition, but defer any engine event.
+                    finishTrack(checkNotNull(track), resuming = true)
+                }
+                when (phase) {
+                    GamePhase.PlayerAnswering -> startAnswerTimer()
+                    GamePhase.ShowingAnswer -> resumeAnswerDelay()
+                    else -> startQuestionTimerIfDue(offsetSeconds = 0)
+                }
+            }
             else -> Unit
         }
     }
@@ -184,12 +217,21 @@ class QuestionPlayback(
     fun onMediaEnded(generation: Int, index: Int) {
         val current = track ?: return
         if (closed || generation != this.generation || index != current.index || current.ended) return
-        if (index + 1 < queueSize) {
-            track = Track(index + 1, ended = false)
+        // A native completion can already be queued when Pause reaches the EDT.
+        endedWhilePaused = state.auction != null && (state.isTimerPaused || engine.state.isTimerPaused)
+        if (!endedWhilePaused) finishTrack(current, resuming = false)
+    }
+
+    private fun finishTrack(current: Track, resuming: Boolean) {
+        if (current.index + 1 < queueSize) {
+            track = Track(current.index + 1, ended = false)
             return
         }
         track = current.copy(ended = true)
-        if (phase == GamePhase.ShowingAnswer) {
+        if (resuming) {
+            // Resume schedules the hold release or result continuation outside the listener.
+            mediaHold = false
+        } else if (phase == GamePhase.ShowingAnswer) {
             engine.process(AnswerShown)
         } else if (mediaHold) {
             endMediaHold()
@@ -240,7 +282,11 @@ class QuestionPlayback(
                 }
             }
             GamePhase.PlayerAnswering -> {
-                questionTimer.stop()
+                stopTimers()
+                if (previousPhase == GamePhase.Auction) {
+                    startQueue(state.currentQuestion?.contents.orEmpty())
+                    mediaHold = queueSize > 0
+                }
                 startAnswerTimer()
             }
             GamePhase.ShowingRejectedOption -> {
@@ -251,7 +297,10 @@ class QuestionPlayback(
                 stopTimers()
                 mediaHold = false
                 startQueue((state.currentQuestion?.answer as? Answer.Simple)?.contents.orEmpty())
-                if (queueSize == 0) after(ANSWER_DELAY_MS, AnswerShown)
+                if (queueSize == 0) {
+                    answerDelayRemaining = ANSWER_DELAY_SECONDS
+                    resumeAnswerDelay()
+                }
             }
             else -> {
                 stopTimers()
@@ -261,6 +310,7 @@ class QuestionPlayback(
     }
 
     private fun startQueue(contents: List<Content>) {
+        endedWhilePaused = false
         generation = generations.incrementAndGet()
         items = displayContents(contents)
         queueSize = items.count { it.isPlayable() }
@@ -268,6 +318,7 @@ class QuestionPlayback(
     }
 
     private fun clearMedia() {
+        endedWhilePaused = false
         items = emptyList()
         queueSize = 0
         track = null
@@ -276,8 +327,37 @@ class QuestionPlayback(
 
     private fun endMediaHold() {
         mediaHold = false
-        if (phase == GamePhase.FinalAnswering) syncFinalClock()
-        else startQuestionTimerIfDue(offsetSeconds = 0)
+        when {
+            phase == GamePhase.FinalAnswering -> syncFinalClock()
+            state.auctionMediaHold -> engine.process(QuestionRevealed)
+            else -> startQuestionTimerIfDue(offsetSeconds = 0)
+        }
+    }
+
+    private fun syncAuctionClock() {
+        auctionTimer?.stop()
+        if (state.isTimerPaused) return
+        val turn = checkNotNull(state.auction).turnId
+        auctionTimer = GameTimer(
+            onTick = { engine.process(AuctionTick(turn)) },
+            onExpired = { engine.process(AuctionExpired(turn)) },
+            scope = scope,
+            name = "auction-timer",
+        ).also { it.start(state.timerRemaining) }
+    }
+
+    private fun resumeAnswerDelay() {
+        if (track != null || answerDelayRemaining == 0) {
+            if (track?.ended != false) after(0, AnswerShown)
+            return
+        }
+        delayJob = scope.launch {
+            while (answerDelayRemaining > 0) {
+                delay(1_000)
+                answerDelayRemaining--
+            }
+            engine.process(AnswerShown)
+        }
     }
 
     /** Only a new step or the end of Media Hold starts a clock. Edits and ticks leave it running. */
@@ -295,7 +375,13 @@ class QuestionPlayback(
 
     private fun startAnswerTimer() {
         val attempt = checkNotNull(state.answerAttempt)
-        if (state.isTimerPaused || attempt.point != null) return
+        if (state.isTimerPaused) return
+        if (state.auctionMediaHold) {
+            // Without playable media release the hold on the next dispatch, never inside the listener.
+            if (!mediaHold) after(0, QuestionRevealed)
+            return
+        }
+        if (attempt.point != null) return
         answerTimer?.stop()
         answerTimer = GameTimer(
             onTick = { engine.process(AnswerTimerTick(attempt.id)) },
@@ -313,6 +399,8 @@ class QuestionPlayback(
     private fun stopTimers() {
         finalClock?.cancel()
         finalClock = null
+        auctionTimer?.stop()
+        auctionTimer = null
         questionTimer.stop()
         answerTimer?.stop()
     }
@@ -320,7 +408,7 @@ class QuestionPlayback(
     /** The engine rejects [event] if the phase moved on meanwhile; entering a new phase also cancels this. */
     private fun after(delayMs: Long, event: GameEvent) {
         delayJob = scope.launch {
-            delay(delayMs)
+            if (delayMs == 0L) yield() else delay(delayMs)
             engine.process(event)
         }
     }

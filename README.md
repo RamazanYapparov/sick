@@ -69,6 +69,32 @@ The app starts:
    - adjust scores manually
    - advance to the next round
 
+## Auctions
+
+An auction looks like any other price on the board. Bidding starts immediately
+on selection. The Chooser opens at the board price or higher and cannot pass.
+If their score cannot cover a higher bid, the game opens at the price for them.
+Other players need more than the price. Scores freeze for bidding only.
+
+Players take 30-second turns in ascending score order after the Chooser.
+The host breaks ties (randomly on timeout) and can act for a player, even
+when their phone disconnects. Enter an amount or use **−**, **+** or **All in**,
+then press **Bid**. The step is the highest power of ten not exceeding the
+round's lowest positive price. Only **All in** can go off step, and only a
+larger **All in** can beat it. **Pass** withdraws you from this auction.
+Timeout opens at the board price or, on later turns, passes.
+
+The last bidder becomes Chooser even if they lose points. After three seconds
+the winner alone can answer aloud, pick an option or submit a point. No Buzz
+or Skip vote is needed or available. Answer during playback or within 25 seconds
+after it ends or is skipped. Replay uses answer time. The host can pause or
+skip the question without scoring before settlement.
+
+A correct answer earns the winning bid (half rounded up or double if the host
+chooses). Options score automatically at full value. A wrong answer or timeout
+costs the whole bid. Both windows show the bid and signed score change.
+Auction answers count towards accuracy but have no Reaction Time.
+
 ## Final rounds
 
 A Pack can begin with a final or have several in any order. All registered
@@ -134,12 +160,12 @@ can also select; the first valid selection wins. Accepting an answer transfers
 the Chooser role to the Answering Player.
 
 The phone header shows the player's name, score and connection status. Large
-Buzz and Skip buttons appear as the question is revealed.
+Buzz and Skip buttons appear for questions with a Buzz Window.
 The host engine decides whether each Buzz or Skip is eligible,
 including Late Buzzes while another player answers. Reaction Time is measured
 at the host, as described in [ADR 0001](docs/adr/0001-reaction-time-measured-at-host.md).
 
-For a regular question with Answer Options, the Answering Player gets the
+For a buzzer question with Answer Options, the Answering Player gets the
 options after a Buzz or Host Pick. Tap one, change it if needed and tap
 **Submit answer**. Any one of the Pack's accepted options is enough.
 The game immediately adds or subtracts the full price. The result appears
@@ -155,7 +181,7 @@ A pause preserves the local choice. Reconnecting restores submission
 status or the result during reveal and discards unsubmitted choices.
 
 For a **Point Answer**, the Answering Player gets the first question image
-after a Buzz or Host Pick. In a final, each finalist gets a private copy.
+after a Buzz, Host Pick or auction win. In a final, each finalist gets a private copy.
 Tap to place or move the blue ring, pinch or use **+** and **−** to zoom,
 and drag to pan. **Fit** resets the view. Rotation and pause preserve the
 marker. **Submit point** locks it. Reconnecting restores submission status
@@ -202,6 +228,7 @@ sick plays `.siq` packs made for [SIGame](https://github.com/VladimirKhil/SI) by
 Support for the format is partial. sick supports regular rounds and finals with the following content.
 
 - regular questions: players buzz and answer aloud, mark a Point Answer or submit an automatically scored Answer Option
+- public auctions in regular rounds (`type="stake"` or legacy `<type name="auction" />` with a scenario)
 - text, image, audio and video content, from the pack or from a URL
 - answers with options (`answerType="select"`) and Point Answers on an image (`answerType="point"`)
 
@@ -211,7 +238,7 @@ each named theme is eligible. It must have an absent or empty type, `simple`,
 
 The loader skips unsupported content.
 
-- bet (stake) questions, cat-in-the-bag (secret) questions and no-risk questions
+- private `stakeAll` questions in regular rounds, cat-in-the-bag (secret) questions and no-risk questions
 - question types it does not know, and questions whose media file is missing from the pack
 - option questions without a matching key or with anything other than one text item per option
 

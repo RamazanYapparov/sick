@@ -9,7 +9,6 @@ import com.sick.model.Theme
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 
 class PackSanitizerTest {
 
@@ -40,11 +39,11 @@ class PackSanitizerTest {
     }
 
     @Test
-    fun `drops non-simple questions and empty themes`() {
+    fun `keeps public auctions alongside simple questions but drops unsupported themes`() {
         val pack = pack(
             round("R", RoundType.Simple,
-                theme("MixedTheme", simple(100), stake(200)),
-                theme("AllNonSimple", stake(300), noRisk(400)),
+                theme("MixedTheme", simple(100), stake(200), stakeAll(300)),
+                theme("Unsupported", stakeAll(300), noRisk(400)),
             )
         )
 
@@ -52,15 +51,14 @@ class PackSanitizerTest {
 
         assertEquals(1, sanitized.rounds[0].themes.size)
         assertEquals("MixedTheme", sanitized.rounds[0].themes[0].name)
-        assertEquals(1, sanitized.rounds[0].themes[0].questions.size)
-        assertTrue(sanitized.rounds[0].themes[0].questions[0].type is Question.Type.Simple)
+        assertEquals(listOf(Question.Type.Simple, Question.Type.Stake), sanitized.rounds[0].themes[0].questions.map { it.type })
     }
 
     @Test
     fun `drops rounds whose themes all become empty`() {
         val pack = pack(
-            round("KeepMe", RoundType.Simple, theme("T", simple(100))),
-            round("DropMe", RoundType.Simple, theme("T", stake(200))),
+            round("KeepMe", RoundType.Simple, theme("T", stake(100))),
+            round("DropMe", RoundType.Simple, theme("T", stakeAll(200))),
         )
 
         val sanitized = pack.sanitizeForSimpleMode()
@@ -73,7 +71,7 @@ class PackSanitizerTest {
     fun `throws when no supported rounds remain`() {
         val pack = pack(
             round("Final", RoundType.Final, theme("T", stake(100), simple(200))),
-            round("StakesOnly", RoundType.Simple, theme("T", stake(200))),
+            round("PrivateStakesOnly", RoundType.Simple, theme("T", stakeAll(200))),
         )
 
         assertFailsWith<IllegalArgumentException> {
@@ -105,6 +103,13 @@ class PackSanitizerTest {
     private fun stake(price: Int): Question<Question.Type.Stake> = Question(
         price = price,
         type = Question.Type.Stake,
+        contents = emptyList(),
+        answer = Answer.Simple(right = listOf("a"), wrong = emptyList()),
+    )
+
+    private fun stakeAll(price: Int) = Question(
+        price = price,
+        type = Question.Type.StakeAll,
         contents = emptyList(),
         answer = Answer.Simple(right = listOf("a"), wrong = emptyList()),
     )

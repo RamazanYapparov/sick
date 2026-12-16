@@ -9,9 +9,10 @@ internal val phoneQuestionIds = List(3) { UUID.nameUUIDFromBytes("phone-question
 internal fun phoneEngine(
     answer: Answer = Answer.Simple(right = listOf("SECRET ANSWER"), wrong = emptyList()),
     type: RoundType = RoundType.Simple,
+    questionType: Question.Type = Question.Type.Simple,
 ): GameEngine {
     val questions = phoneQuestionIds.map { id -> Question(
-        id = id, price = 100, type = Question.Type.Simple,
+        id = id, price = 100, type = questionType,
         contents = listOf(Content.Text("SECRET QUESTION")),
         answer = answer,
     ) }

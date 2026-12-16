@@ -3,6 +3,7 @@ package com.sick.server
 import com.fasterxml.jackson.databind.JsonNode
 import com.sick.event.*
 import com.sick.model.Answer
+import com.sick.model.Question
 import com.sick.model.RoundType
 import com.sick.server.phone.*
 import com.sick.server.routes.installPhoneSocketRoute
@@ -54,6 +55,119 @@ class PhoneSocketTest {
         assertFalse(view.toString().contains("SECRET"))
         assertFalse(view.toString().contains("optionId"))
         assertTrue(view["actions"]["submit"].asBoolean())
+    }
+
+    @Test fun `auction turns bind the phone and keep choices private until the winner can answer`() = testApplication {
+        val engine = phoneEngine(options, questionType = Question.Type.Stake)
+        val (alice, bob) = engine.state.players.map { it.id }
+        engine.process(AdjustPlayerScore(alice, 550))
+        engine.process(AdjustPlayerScore(bob, 400))
+        engine.choose()
+        application { installPhoneSocketRoute(engine) }
+        val sockets = createClient { install(WebSockets) }
+
+        suspend fun PhonePeer.latest() = await("state") { it["view"]["revision"].asLong() == engine.state.revision }["view"]
+        fun checkHidden(view: JsonNode) {
+            assertTrue(view["choice"].isNull && view["point"].isNull)
+            assertFalse(view.toString().contains("SECRET"))
+            assertFalse(view.toString().contains("кот"))
+            for (action in listOf("buzz", "skip", "submit")) assertFalse(view["actions"][action].asBoolean())
+        }
+
+        sockets.webSocket("/ws") {
+            val first = PhonePeer(this)
+            val board = first.identify(alice)
+            assertTrue(board["auction"].isNull)
+            assertEquals(setOf("id", "price", "played"),
+                board["board"]["themes"][0]["questions"][0].fieldNames().asSequence().toSet())
+            engine.process(QuestionSelected(phoneQuestionIds.first()))
+            val opening = first.latest()
+            assertEquals("BIDDING", opening["auction"]["stage"].asText())
+            assertEquals(30, opening["auction"]["remaining"].asInt())
+            checkHidden(opening)
+            assertTrue(opening["actions"]["bid"].asBoolean())
+            assertFalse(opening["actions"]["pass"].asBoolean())
+            val turn = mapOf("turnId" to opening["auction"]["turnId"].asText())
+            val bid = turn + ("amount" to 100)
+            for (bad in listOf(bid + ("playerId" to bob), bid + ("amount" to 100.5),
+                bid + ("amount" to 2147483648L), bid - "turnId", bid + ("turnId" to "bad"))) {
+                first.send(bad + mapOf("type" to "bid", "requestId" to 1))
+                assertEquals("malformed_message", first.await("result")["reason"].asText())
+            }
+            first.send(bid + mapOf("type" to "pass", "requestId" to 1))
+            assertEquals("malformed_message", first.await("result")["reason"].asText())
+            assertEquals("rejected", first.command("pass", 1, turn)["outcome"].asText())
+            assertEquals("rejected", first.command("bid", 2, bid + ("amount" to 150))["outcome"].asText())
+            engine.process(PauseTimer)
+            val paused = first.latest()
+            assertFalse(paused["actions"]["bid"].asBoolean())
+            assertEquals(opening["auction"], paused["auction"])
+            assertEquals("paused", first.command("bid", 3, bid)["reason"].asText())
+            engine.process(ResumeTimer)
+
+            sockets.webSocket("/ws") {
+                val second = PhonePeer(this)
+                val spectator = second.identify(bob)
+                checkHidden(spectator)
+                assertEquals("Alice", spectator["auction"]["bidder"].asText())
+                assertEquals(30, spectator["auction"]["remaining"].asInt())
+                assertFalse(spectator["actions"]["bid"].asBoolean())
+                for (privateField in listOf("turnId", "minimum", "maximum", "step")) {
+                    assertTrue(spectator["auction"][privateField].isNull)
+                }
+                assertEquals("rejected", second.command("bid", 1, bid)["outcome"].asText())
+                val accepted = first.command("bid", 4, bid)
+                assertEquals("accepted", accepted["outcome"].asText())
+                assertEquals(accepted, first.command("pass", 4, turn))
+                val next = second.latest()
+                assertEquals("Alice", next["auction"]["leader"].asText())
+                assertEquals(100, next["auction"]["bid"].asInt())
+                assertTrue(next["actions"]["pass"].asBoolean())
+                val raise = mapOf("turnId" to next["auction"]["turnId"].asText(), "amount" to 400)
+                assertEquals("accepted", second.command("bid", 2, raise)["outcome"].asText())
+
+                // A second tab restores the current turn. The first tab's opening turn is now stale.
+                sockets.webSocket("/ws") {
+                    val tab = PhonePeer(this)
+                    val current = tab.identify(alice)["auction"]
+                    assertTrue(current["allIn"].asBoolean())
+                    assertEquals(550, current["minimum"].asInt())
+                    assertEquals(550, current["maximum"].asInt())
+                    assertEquals("rejected", first.command("pass", 5, turn)["outcome"].asText())
+                    val pass = mapOf("turnId" to current["turnId"].asText())
+                    assertEquals("accepted", tab.command("pass", 1, pass)["outcome"].asText())
+                    assertEquals("rejected", first.command("bid", 6, pass + ("amount" to 550))["outcome"].asText())
+                    close()
+                }
+                val winner = second.latest()
+                checkHidden(winner)
+                assertEquals("WINNER", winner["auction"]["stage"].asText())
+                assertEquals("Bob", winner["auction"]["leader"].asText())
+                assertEquals(400, winner["auction"]["bid"].asInt())
+                engine.process(AuctionExpired(engine.state.auction!!.turnId))
+                val answer = second.latest()
+                assertOptions(answer)
+                val observer = first.latest()
+                checkHidden(observer)
+                assertEquals("Bob is answering", observer["status"].asText())
+                assertEquals("rejected", first.command("buzz", 7)["outcome"].asText())
+                val fields = mapOf("questionId" to phoneQuestionIds.first(),
+                    "attemptId" to answer["choice"]["attemptId"].asText(), "optionId" to 1)
+                assertEquals("rejected", first.command("submit", 8, fields)["outcome"].asText())
+                assertEquals("accepted", second.command("submit", 3, fields)["outcome"].asText())
+                val result = second.latest()
+                assertEquals("ShowingAnswer", result["phase"].asText())
+                assertEquals("wrong", result["choice"]["verdict"].asText())
+                assertEquals(0, result["player"]["score"].asInt())
+                checkHidden(first.latest())
+                engine.process(AnswerShown)
+                val back = second.latest()
+                assertTrue(back["auction"].isNull)
+                assertTrue(back["actions"]["select"].asBoolean())
+                close()
+            }
+            close()
+        }
     }
 
     @Test fun `only one tab can submit a regular choice and reconnect recovers a lost result`() = testApplication {

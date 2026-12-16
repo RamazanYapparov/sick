@@ -5,6 +5,7 @@ package app.ui.components
 import app.ui.theme.Palette
 import app.session.DesktopSessionController
 import app.state.HostControls
+import app.state.ProxyBid
 import app.state.QuestionDisplayItem
 import app.state.TimerView
 import app.ui.media.loadBitmap
@@ -18,12 +19,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
+import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,6 +39,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.sick.event.FinalHostEvent
 import com.sick.service.ScoreMultiplier
@@ -47,15 +52,7 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
     SectionCard("Controls") {
         when (controls) {
             is HostControls.Final -> {
-                // A second physical click can land on a different theme or verdict after
-                // recomposition. Keep the guard across consecutive steps in the same final.
-                var settling by remember { mutableStateOf(false) }
-                LaunchedEffect(settling) {
-                    if (settling) {
-                        delay(350)
-                        settling = false
-                    }
-                }
+                var settling by rememberDecisionGuard()
                 fun dispatch(event: FinalHostEvent) {
                     settling = true
                     controller.finalAction(event)
@@ -107,11 +104,38 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
                     Text("Skip")
                 }
             }
+            is HostControls.Auction -> {
+                val timer = controls.timer
+                Text(timerLabel(timer))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PauseButton(timer.paused, controller)
+                    Button(onClick = controller::skipQuestion) { Text("Skip Question") }
+                }
+                var settling by rememberDecisionGuard()
+                val enabled = !timer.paused && !settling
+                if (controls.tied.isNotEmpty()) {
+                    Text("Tied scores. Choose the next bidder.")
+                    PlayerChipRow(
+                        choices = controls.tied,
+                        enabled = enabled,
+                        onClick = { settling = true; controller.chooseBidder(it, controls.turnId) },
+                    )
+                }
+                controls.bidder?.let { bid ->
+                    key(controls.turnId) {
+                        BidControls(
+                            bid, enabled,
+                            onBid = { settling = true; controller.bid(bid.player.id, controls.turnId, it) },
+                            onPass = { settling = true; controller.pass(bid.player.id, controls.turnId) },
+                        )
+                    }
+                }
+            }
             is HostControls.Question -> {
                 Text("Question is live. ${timerLabel(controls.timer)}")
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PauseButton(controls.timer, controller)
+                    PauseButton(controls.timer.paused, controller)
                     if (controls.canSkipMedia) {
                         Button(onClick = controller::skipMedia) {
                             Text("Skip Media")
@@ -140,23 +164,32 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
                     else "${controls.playerName} is choosing an answer on their phone"
                 Text(if (controls.timer == null) "${controls.playerName} submitted a point" else "$prompt. ${timerLabel(controls.timer)}")
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    controls.timer?.let { PauseButton(it, controller) }
+                val auction = controls.auction
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (auction?.paused ?: controls.timer?.paused)?.let { PauseButton(it, controller) }
+                    if (auction != null) {
+                        if (auction.canSkipMedia) Button(onClick = controller::skipMedia) { Text("Skip Media") }
+                        if (auction.canReplayMedia) Button(onClick = controller::replayMedia) { Text("Replay Media") }
+                        Button(onClick = controller::skipQuestion) { Text("Skip Question") }
+                    }
                     if (controls.canJudge) {
-                        VerdictButtons(onAccept = controller::markAnswerCorrect, onReject = controller::markAnswerWrong)
-                        Spacer(Modifier.width(8.dp))
+                        VerdictButtons(
+                            onAccept = controller::markAnswerCorrect, onReject = controller::markAnswerWrong,
+                            enabled = auction?.paused != true,
+                        )
                     }
-                    Button(onClick = controller::skipAnswer) {
-                        Text("Skip Answer")
-                    }
+                    if (auction == null) Button(onClick = controller::skipAnswer) { Text("Skip Answer") }
                 }
             }
             HostControls.ShowingRejectedOption -> Text("Wrong answer. Buzz Window reopens shortly.")
-            HostControls.ShowingAnswer -> {
+            is HostControls.ShowingAnswer -> {
                 Text("Answer revealed.")
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = controller::showAnswer) {
-                    Text("Continue")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    controls.auctionPaused?.let { PauseButton(it, controller) }
+                    Button(onClick = controller::showAnswer, enabled = controls.auctionPaused != true) {
+                        Text("Continue")
+                    }
                 }
             }
             is HostControls.RoundEnd -> {
@@ -177,12 +210,58 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
     }
 }
 
-private fun timerLabel(timer: TimerView) =
-    if (timer.paused) "Timer: ${timer.seconds}s (paused)" else "Timer: ${timer.seconds}s"
+/** A second physical click can land on the next turn's controls after recomposition. */
+@Composable
+private fun rememberDecisionGuard(): androidx.compose.runtime.MutableState<Boolean> {
+    val settling = remember { mutableStateOf(false) }
+    LaunchedEffect(settling.value) {
+        if (settling.value) {
+            delay(350)
+            settling.value = false
+        }
+    }
+    return settling
+}
+
+private fun timerLabel(timer: TimerView) = when {
+    timer.paused -> "Timer: ${timer.seconds}s (paused)"
+    timer.mediaHold -> "Timer: ${timer.seconds}s (Media Hold)"
+    else -> "Timer: ${timer.seconds}s"
+}
 
 @Composable
-private fun PauseButton(timer: TimerView, controller: DesktopSessionController) {
-    if (timer.paused) {
+private fun BidControls(bid: ProxyBid, enabled: Boolean, onBid: (Int) -> Unit, onPass: () -> Unit) {
+    var text by remember { mutableStateOf(bid.minimum.toString()) }
+    val amount = text.toIntOrNull()
+    val lower = amount?.let(bid::lower)
+    val higher = amount?.let(bid::higher)
+    val limits = if (bid.allInOnly) "All in only · ${bid.maximum}"
+        else "${bid.minimum}–${bid.maximum} · step ${bid.step}"
+    Text("Bid for ${bid.player.name} · $limits")
+    Spacer(Modifier.height(8.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(enabled = enabled && lower != null, onClick = { text = lower.toString() }) { Text("−") }
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it.filter(Char::isDigit) },
+            modifier = Modifier.width(140.dp),
+            enabled = enabled && !bid.allInOnly,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            isError = amount == null || !bid.accepts(amount),
+        )
+        Button(enabled = enabled && higher != null, onClick = { text = higher.toString() }) { Text("+") }
+        Button(enabled = enabled, onClick = { text = bid.maximum.toString() }) { Text("All in") }
+        Button(enabled = enabled && amount != null && bid.accepts(amount), onClick = { onBid(checkNotNull(amount)) }) {
+            Text("Bid")
+        }
+        if (bid.canPass) Button(enabled = enabled, onClick = onPass) { Text("Pass") }
+    }
+}
+
+@Composable
+private fun PauseButton(paused: Boolean, controller: DesktopSessionController) {
+    if (paused) {
         Button(onClick = controller::resumeTimer) {
             Text("Resume")
         }

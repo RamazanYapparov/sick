@@ -63,6 +63,7 @@ internal fun PanelContent(
         is Panel.FinalReview -> FinalReviewPanel(panel)
         is Panel.FinalStandings -> FinalStandingsPanel(panel)
         is Panel.Revealing -> RevealingPanel(panel)
+        is Panel.Auction -> AuctionPanel(panel)
         is Panel.Question -> QuestionPanel(panel, audioPlayback, onMediaEnded)
         is Panel.Answer -> AnswerPanel(panel, audioPlayback, onMediaEnded)
         Panel.Empty -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -118,7 +119,10 @@ private fun QuestionPanel(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(panel.theme, fontSize = sizes.title, fontWeight = FontWeight.Bold, color = Palette.AccentGold)
-                    panel.price?.let { Text("$it points", fontSize = sizes.body, color = Color.White) }
+                    panel.price?.let { price ->
+                        val label = panel.winner?.let { "$it · Winning bid $price" } ?: "$price points"
+                        Text(label, fontSize = sizes.body, color = Color.White)
+                    }
                 }
                 panel.timer?.let { TimerText(it) }
             }
@@ -144,8 +148,11 @@ internal fun TimerText(timer: TimerView) {
     val sizes = LocalPanelSizes.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text("${timer.seconds}", fontSize = sizes.timer, fontWeight = FontWeight.Bold, color = Palette.TimerColor)
-        if (timer.paused) {
-            Text("Paused", fontSize = sizes.body, fontWeight = FontWeight.Bold, color = Palette.TimerColor)
+        if (timer.paused || timer.mediaHold) {
+            Text(
+                if (timer.paused) "Paused" else "Media Hold",
+                fontSize = sizes.body, fontWeight = FontWeight.Bold, color = Palette.TimerColor,
+            )
         }
     }
 }
@@ -168,6 +175,23 @@ private fun AnswerPanel(
             verticalArrangement = Arrangement.spacedBy(sizes.gap),
         ) {
             Text("Answer", fontSize = sizes.title, fontWeight = FontWeight.Bold, color = Palette.AccentGold)
+            panel.result?.let { result ->
+                Row(
+                    Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(sizes.gap),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${result.winner} · Winning bid ${result.bid}", Modifier.weight(1f),
+                        fontSize = sizes.body, color = Color.White,
+                    )
+                    if (result.paused) Text("Paused", fontSize = sizes.body, color = Palette.TimerColor)
+                    Text(
+                        if (result.delta >= 0) "+${result.delta}" else result.delta.toString(),
+                        fontSize = sizes.title, fontWeight = FontWeight.Bold,
+                        color = if (result.delta >= 0) Palette.PlayerAnsweringText else Palette.TimerColor,
+                    )
+                }
+            }
             Divider(color = Palette.DividerColor)
             when (val answer = panel.answer) {
                 is Answer.Simple -> {

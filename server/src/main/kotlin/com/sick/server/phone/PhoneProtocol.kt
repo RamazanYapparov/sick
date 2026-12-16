@@ -58,6 +58,8 @@ internal fun parseMessage(text: String): ClientMessage {
         "identify" -> setOf("type", "version", "playerId")
         "buzz", "skip" -> setOf("type", "requestId")
         "select" -> setOf("type", "requestId", "questionId", "selectionTurn")
+        "bid" -> setOf("type", "requestId", "turnId", "amount")
+        "pass" -> setOf("type", "requestId", "turnId")
         "removeTheme" -> setOf("type", "requestId", "step", "themeId")
         "confirmStake" -> setOf("type", "requestId", "step", "amount")
         "draft", "submit" -> if (option || point) {
@@ -82,6 +84,15 @@ internal fun parseMessage(text: String): ClientMessage {
             val question = uuid("questionId")
             val turn = number("selectionTurn")
             fun(player: UUID) = PlayerSelectedQuestion(player, question, turn)
+        }
+        "bid" -> {
+            val turn = uuid("turnId")
+            val amount = integer("amount")
+            fun(player: UUID) = AuctionBid(player, turn, amount)
+        }
+        "pass" -> {
+            val turn = uuid("turnId")
+            fun(player: UUID) = AuctionPass(player, turn)
         }
         "removeTheme" -> {
             val step = uuid("step")
@@ -142,13 +153,15 @@ internal fun dispatchPhoneCommand(engine: GameEngine, event: GameEvent): Pair<Co
                 is GameError.StaleSelection -> "stale_turn"
                 is GameError.QuestionUnavailable, is GameError.QuestionNotFound -> "question_unavailable"
                 is GameError.InvalidEvent -> if (observed.snapshot.state.isTimerPaused &&
-                    (event is PlayerBuzzed || event is PlayerSkipped || event is SubmitOption || event is SubmitPoint || event is FinalPlayerEvent)
+                    (event is PlayerBuzzed || event is PlayerSkipped || event is SubmitOption || event is SubmitPoint ||
+                        event is AuctionBid || event is AuctionPass || event is FinalPlayerEvent)
                 ) "paused" else "wrong_phase_or_ineligible"
             }
             val message = when {
                 error !is GameError.InvalidEvent -> error.message
                 reason == "paused" -> "Game is paused"
                 event is FinalPlayerEvent -> "This final action is no longer available"
+                event is AuctionBid || event is AuctionPass -> "This auction action is not available"
                 event is SubmitOption || event is SubmitPoint -> "This answer is no longer available"
                 event is PlayerBuzzed -> "Buzz is unavailable right now"
                 event is PlayerSkipped -> "Skip is unavailable right now"

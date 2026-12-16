@@ -9,6 +9,8 @@ data class GameState(
     val selectionTurn: Long = 0,
     val players: List<Player> = emptyList(),
     val finalRound: FinalRoundState? = null,
+    val auction: Auction? = null,
+    val auctionMediaHold: Boolean = false,
     val currentRoundIndex: Int = 0,
     val activePlayerId: UUID? = null,
     val currentQuestion: Question<*>? = null,
@@ -26,7 +28,8 @@ data class GameState(
     /** Buzzes of the current Buzz Window in arrival order: the Answering Player's first, then Late Buzzes. */
     val buzzes: List<Buzz> = emptyList(),
 ) {
-    val answeringPlayerId: UUID? get() = answerAttempt?.takeIf { it.optionId == null }?.playerId
+    val answeringPlayerId: UUID?
+        get() = answerAttempt?.takeIf { it.optionId == null && auction?.stage != AuctionStage.RESULT }?.playerId
 
     val submittedOption: Answer.Select.Option?
         get() = answerAttempt?.optionId?.let { (checkNotNull(currentQuestion).answer as Answer.Select).options[it] }
@@ -45,7 +48,7 @@ data class GameState(
     fun findPlayer(id: UUID): Player? = players.find { it.id == id }
 }
 
-/** The winning Buzz or Host Pick. A submitted option stays only for the public reveal. */
+/** A winning Buzz, Host Pick or auction win. Submissions may stay for the public reveal. */
 data class AnswerAttempt(
     val playerId: UUID,
     val id: UUID = UUID.randomUUID(),

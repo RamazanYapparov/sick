@@ -15,6 +15,9 @@ import com.sick.engine.EngineTransition
 import com.sick.engine.GameEngine
 import com.sick.event.AdjustPlayerScore
 import com.sick.event.AnswerShown
+import com.sick.event.AuctionBid
+import com.sick.event.AuctionPass
+import com.sick.event.ChooseBidder
 import com.sick.event.FinalHostEvent
 import com.sick.event.GameEvent
 import com.sick.event.HostAccepted
@@ -191,6 +194,9 @@ class DesktopSessionController(
     fun selectQuestion(questionId: UUID) {
         dispatch(QuestionSelected(questionId))
     }
+    fun chooseBidder(playerId: UUID, turnId: UUID) = dispatch(ChooseBidder(playerId, turnId))
+    fun bid(playerId: UUID, turnId: UUID, amount: Int) = dispatch(AuctionBid(playerId, turnId, amount))
+    fun pass(playerId: UUID, turnId: UUID) = dispatch(AuctionPass(playerId, turnId))
     fun chooseAnsweringPlayer(playerId: UUID) = dispatch(PlayerBuzzed(playerId))
     fun markAnswerCorrect(multiplier: ScoreMultiplier) = dispatch(HostAccepted(multiplier))
     fun markAnswerWrong() = dispatch(HostRejected)
@@ -350,11 +356,13 @@ class DesktopSessionController(
                     // phone has already moved the engine to the next phase on a worker thread.
                     displayed = EngineSnapshot(transition.state, transition.phase)
                     val point = transition.state.currentQuestion?.answer as? Answer.Point
-                    if (point != null && transition.previousState.currentQuestion == null) {
+                    if (point != null && transition.phase != GamePhase.Auction &&
+                        (transition.previousState.currentQuestion == null || transition.previousPhase == GamePhase.Auction)
+                    ) {
                         val images = pointImages
                         scope.launch(Dispatchers.IO) { images.preload(point.image) }
                     }
-                    if (transition.phase == GamePhase.RevealingQuestion && transition.previousPhase == GamePhase.ChoosingQuestion) {
+                    if (transition.previousPhase == GamePhase.ChoosingQuestion && transition.state.currentQuestion != null) {
                         showCompleted = false
                     }
                     loadedPackKey?.let { packHistory.record(it, transition, System.currentTimeMillis()) }
@@ -387,7 +395,8 @@ class DesktopSessionController(
             playback = playback.view,
             joinUrl = url,
             showCompleted = showCompleted,
-            pointPicture = (displayed.state.currentQuestion?.answer as? Answer.Point)?.let { pointImages.picture(it.image) },
+            pointPicture = if (displayed.phase == GamePhase.Auction) null else
+                (displayed.state.currentQuestion?.answer as? Answer.Point)?.let { pointImages.picture(it.image) },
         )
         val session = (previous?.session ?: HostSession(url)).copy(
             serverUrl = url,

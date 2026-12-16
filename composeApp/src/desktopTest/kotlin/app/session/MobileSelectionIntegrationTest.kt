@@ -1,10 +1,12 @@
 package app.session
 
+import app.state.AuctionResult
 import app.state.HostControls
 import app.state.Panel
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.sick.service.ScoreMultiplier
+import com.sick.model.AuctionStage
 import com.sick.model.ImagePoint
 import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
@@ -21,6 +23,7 @@ import java.net.http.HttpResponse
 import java.net.http.WebSocket
 import java.nio.file.Files
 import java.time.Duration
+import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
@@ -91,6 +94,70 @@ class MobileSelectionIntegrationTest {
             edt { controller.chooseLocalPack(java.nio.file.Path.of(controller.uiState.session.loadedPackPath!!)) }
             assertEquals("session_replaced", charlie.await("sessionEnded")["reason"].asText())
             assertTrue(edt { controller.uiState.host.players.isEmpty() })
+        }
+    }
+
+    @Test fun `a phone outbids the host proxy and chooses again after losing the auction question`() {
+        val auction = """<question type="stake" price="100"><params>
+            <param name="question"><item>Private prompt</item></param>
+            <param name="answerType">select</param><param name="answerOptions">
+              <param name="A"><item>Кот</item></param><param name="B"><item>Кит</item></param>
+            </param></params><right><answer>Кит</answer></right></question>"""
+        val xml = """<package name="Bids" version="5"><rounds>
+            <round name="Regular"><themes><theme name="T"><questions>
+              $auction${question(200)}
+            </questions></theme></themes></round>
+            <round name="Final" type="final"><themes><theme name="F"><questions>
+              ${question(300)}
+            </questions></theme></themes></round>
+            </rounds></package>"""
+        withGame(xml) { controller, join, phone ->
+            val alice = UUID.fromString(join("Alice"))
+            val bobId = join("Bob")
+            val bob = phone(bobId)
+            fun views() = edt { controller.uiState }
+            fun turn() = assertIs<HostControls.Auction>(views().host.controls)
+            edt { controller.startGame() }
+            edt { controller.selectActivePlayer(alice) }
+            edt { controller.adjustScore(alice, 900) }
+            edt { controller.adjustScore(UUID.fromString(bobId), 1000) }
+            val board = views().host.board!!.themes.single().questions
+            assertEquals(listOf(100, 200), board.map { it.price })
+            edt { controller.selectQuestion(board.first().id) }
+            assertEquals(AuctionStage.BIDDING, assertIs<Panel.Auction>(views().sharedDisplay.panel).stage)
+            val opening = turn()
+            assertEquals(alice, opening.bidder!!.player.id)
+            edt { controller.bid(alice, opening.turnId, 200) }
+            bob.bid(700)
+            val next = turn()
+            assertEquals(alice, next.bidder!!.player.id)
+            assertEquals(800, next.bidder!!.minimum)
+            edt { controller.pass(alice, next.turnId) }
+            val won = assertIs<Panel.Auction>(views().sharedDisplay.panel)
+            assertEquals(AuctionStage.WINNER, won.stage)
+            assertEquals("Bob", won.leader)
+            assertNull(views().host.answerSummary)
+            bob.submitOption(0)
+            val result = views()
+            val loss = AuctionResult("Bob", 700, -700, paused = false)
+            assertEquals(loss, assertIs<Panel.Answer>(result.sharedDisplay.panel).result)
+            assertEquals(loss, assertIs<Panel.Answer>(result.host.panel).result)
+            assertEquals("A · Кот", result.sharedDisplay.feedback?.choice)
+            assertEquals(300, result.host.players.single { it.isChooser }.score)
+            edt { controller.showAnswer() }
+
+            val rejoined = phone(bobId)
+            rejoined.await("ready")
+            val remaining = rejoined.await("state")["view"]["board"]
+            rejoined.send(mapOf("type" to "select", "requestId" to 1,
+                "questionId" to board.last().id.toString(), "selectionTurn" to remaining["selectionTurn"].asLong()))
+            assertEquals("accepted", rejoined.await("result")["outcome"].asText())
+            assertIs<Panel.Revealing>(views().sharedDisplay.panel)
+            edt { controller.skipQuestion() }
+            edt { controller.showAnswer() }
+            assertEquals("RoundEnd", views().host.phaseName)
+            edt { controller.nextRound() }
+            assertEquals("FinalBetting", views().host.phaseName)
         }
     }
 
@@ -349,6 +416,19 @@ class MobileSelectionIntegrationTest {
             while (true) {
                 val view = await("state")["view"]
                 if (view["phase"].asText() == phase && !view["finalRound"]["locked"].asBoolean()) return view["finalRound"]
+            }
+        }
+        fun bid(amount: Int) {
+            while (true) {
+                val view = await("state")["view"]
+                assertTrue(view["choice"].isNull)
+                if (!view["actions"]["bid"].asBoolean()) continue
+                val auction = view["auction"]
+                assertEquals("BIDDING", auction["stage"].asText())
+                send(mapOf("type" to "bid", "requestId" to ++requestId,
+                    "turnId" to auction["turnId"].asText(), "amount" to amount))
+                assertEquals("accepted", await("result")["outcome"].asText())
+                return
             }
         }
         fun submitOption(id: Int) {

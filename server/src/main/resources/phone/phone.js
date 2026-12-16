@@ -93,8 +93,11 @@
   function connected() {
     return socket && socket.readyState === WebSocket.OPEN && identified && fresh;
   }
-  function hasPending(type) {
-    return Array.from(pending.values()).some(command => command.type === type);
+  function hasPending(type, turnId) {
+    for (const command of pending.values()) {
+      if (command.type === type && command.turnId === turnId) return true;
+    }
+    return false;
   }
   function canSelect() {
     return connected() && view.board && view.actions.select &&
@@ -104,6 +107,67 @@
     for (const command of pending.values()) clearTimeout(command.timer);
     pending.clear();
   }
+
+  const amount = el('bid-amount'), bid = el('bid'), pass = el('pass');
+  const minus = el('bid-minus'), plus = el('bid-plus'), allIn = el('bid-all-in');
+  let bidTurn = null, decidedTurn = null;
+
+  function renderAuction() {
+    const a = connected() && !view.choice && !view.point && view.auction;
+    el('auction').hidden = !a;
+    const turn = a && a.turnId;
+    el('bid-controls').hidden = !turn;
+    if (!turn) {
+      bidTurn = decidedTurn = null;
+      amount.value = '';
+      amount.disabled = bid.disabled = pass.disabled = minus.disabled = plus.disabled = allIn.disabled = true;
+    }
+    if (!a) return;
+    const status = view.paused && a.bidder ? 'Paused · ' + a.bidder + ' is bidding' : view.status;
+    if (el('auction-status').textContent !== status) el('auction-status').textContent = status;
+    el('auction-clock').textContent = a.remaining == null ? '' : a.remaining + ' s';
+    const settled = ['WINNER', 'ANSWER', 'RESULT'].includes(a.stage);
+    el('auction-lead').hidden = a.bid == null && a.stage !== 'BIDDING';
+    el('auction-lead-label').textContent = a.bid == null ? 'No bids yet' : settled ? 'Winner' : 'Leading';
+    el('auction-leader').textContent = a.leader ?? '';
+    el('auction-bid').textContent = String(a.bid ?? '');
+    el('auction-all-in').hidden = !a.allIn;
+    if (!turn) return;
+
+    // Ticks, score edits and pause leave the input (including partial edits) alone.
+    if (bidTurn !== turn) {
+      bidTurn = turn;
+      amount.value = String(a.minimum);
+    }
+    const locked = view.paused || turn === decidedTurn || hasPending('bid', turn) || hasPending('pass', turn);
+    const onlyAllIn = a.minimum === a.maximum;
+    const value = Number(amount.value);
+    const valid = /^[0-9]+$/.test(amount.value) && value >= a.minimum && value <= a.maximum &&
+      (value === a.maximum || value % a.step === 0);
+    amount.disabled = locked || !view.actions.bid;
+    amount.readOnly = onlyAllIn;
+    allIn.disabled = amount.disabled || onlyAllIn;
+    minus.disabled = amount.disabled || !valid || value <= a.minimum;
+    plus.disabled = amount.disabled || !valid || value + a.step > a.maximum;
+    bid.disabled = amount.disabled || !valid;
+    pass.disabled = locked || !view.actions.pass;
+  }
+
+  amount.addEventListener('input', renderAuction);
+  function setBid(value) {
+    amount.value = String(value);
+    renderAuction();
+  }
+  minus.addEventListener('click', () => {
+    // From an off-step All in, return to the highest ordinary bid.
+    const step = view.auction.step;
+    setBid(Math.floor((Number(amount.value) - 1) / step) * step);
+  });
+  plus.addEventListener('click', () => setBid(Number(amount.value) + view.auction.step));
+  allIn.addEventListener('click', () => setBid(view.auction.maximum));
+  bid.addEventListener('click', () => sendCommand('bid', { turnId: bidTurn, amount: Number(amount.value) }));
+  pass.addEventListener('click', () => sendCommand('pass', { turnId: bidTurn }));
+
   const stake = el('stake'), editor = el('final-text');
   let finalIndex = null, themeStep = null, completedStep = null;
   let edit = null, draftTimer = null;
@@ -318,6 +382,7 @@
       el('score').textContent = String(view.player.score);
       el('score').hidden = false;
     }
+    renderAuction();
     renderFinal();
     renderChoice();
     renderPoint(online && view.point, !!view?.finalRound, view?.paused, hasPending('submit'), view?.actions.submit);
@@ -328,7 +393,7 @@
     el('choosing').hidden = !chooser;
     if (el('chooser').textContent !== chooser) el('chooser').textContent = chooser;
     // Keep Buzz in place from the reveal through any Late Buzz and reopened Buzz Window.
-    el('question-controls').hidden = !!view?.choice || !!view?.point ||
+    el('question-controls').hidden = !!view?.auction || !!view?.choice || !!view?.point ||
       !['RevealingQuestion', 'ShowingQuestion', 'PlayerAnswering', 'ShowingRejectedOption'].includes(view?.phase);
     const key = JSON.stringify(board);
     // Keep price nodes and focus when only scores/status/revision change.
@@ -363,8 +428,8 @@
     }
     // Snapshot eligibility is advisory. A fresh Buzz Window must accept a Buzz
     // even before its enabling snapshot arrives at this phone.
-    el('buzz').disabled = !online || hasPending('buzz');
-    el('skip').disabled = !online || hasPending('skip');
+    el('buzz').disabled = !online || !!view.auction || hasPending('buzz');
+    el('skip').disabled = !online || !!view.auction || hasPending('skip');
   }
   function disconnect() {
     // Retire this socket before close() so even a delayed close cannot affect its replacement.
@@ -434,7 +499,9 @@
         if (!command) return;
         clearTimeout(command.timer);
         pending.delete(message.requestId);
-        if (command.point) {
+        if (command.turnId) {
+          if (command.turnId === bidTurn && message.outcome === 'accepted') decidedTurn = bidTurn;
+        } else if (command.point) {
           if (message.outcome === 'accepted') command.point.submitted = true;
         } else if (command.choice) {
           if (command.choice === choiceDraft && message.outcome === 'accepted') choiceDraft.submitted = true;
@@ -458,7 +525,7 @@
     ws.onerror = ws.onclose = () => reconnect(ws);
   }
   function sendCommand(type, fields = {}, point = null) {
-    if (!connected() || hasPending(type)) return;
+    if (!connected() || hasPending(type, fields.turnId)) return;
     if (type === 'select' && (!canSelect() || fields.selectionTurn !== view.board.selectionTurn)) return;
     const ws = socket;
     const id = ++requestId;
@@ -467,7 +534,7 @@
       reconnect(ws, 'No acknowledgement. Command outcome uncertain. Refreshing state…');
     }, 5000);
     pending.set(id, {
-      type, timer, selectionTurn: fields.selectionTurn, step: fields.step, version: fields.version, finalIndex,
+      type, timer, turnId: fields.turnId, selectionTurn: fields.selectionTurn, step: fields.step, version: fields.version, finalIndex,
       point, choice: fields.optionId != null ? choiceDraft : null
     });
     el('result').textContent = '';

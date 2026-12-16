@@ -114,6 +114,18 @@ class GameEngine(
     }
 
     private fun validateEventForPhase(event: GameEvent): GameError? {
+        if (_state.auction != null) {
+            if (_state.isTimerPaused && event !is ResumeTimer && event !is AdjustPlayerScore && event !is SkipQuestion)
+                return GameError.InvalidEvent(event, _phase)
+            when (event) {
+                is PlayerBuzzed, HostSkippedAnswer -> return GameError.InvalidEvent(event, _phase)
+                QuestionRevealed -> if (_state.auctionMediaHold) return null
+                is AnswerTimerEvent -> if (_state.auctionMediaHold) return GameError.InvalidEvent(event, _phase)
+                PauseTimer -> if (!_state.isTimerPaused) return null
+                ResumeTimer -> if (_state.isTimerPaused) return null
+                else -> Unit
+            }
+        }
         val allowed = when (_phase) {
             is GamePhase.Final -> return if (event is FinalEvent || event is AdjustPlayerScore) null
                 else GameError.InvalidEvent(event, _phase)
@@ -126,6 +138,10 @@ class GameEngine(
             )
             GamePhase.ChoosingPlayer -> setOf(SelectActivePlayer::class, SkipRound::class, AdjustPlayerScore::class, PlayerLeft::class)
             GamePhase.ChoosingQuestion -> setOf(QuestionSelected::class, PlayerSelectedQuestion::class, SkipRound::class, AdjustPlayerScore::class, PlayerLeft::class)
+            GamePhase.Auction -> return when (event) {
+                is AuctionEvent, SkipQuestion, is AdjustPlayerScore -> null
+                else -> GameError.InvalidEvent(event, _phase)
+            }
             GamePhase.RevealingQuestion -> setOf(QuestionRevealed::class, SkipQuestion::class, AdjustPlayerScore::class)
             GamePhase.ShowingQuestion -> setOf(
                 PlayerBuzzed::class,
@@ -202,6 +218,7 @@ class GameEngine(
                 } else entering
             }
             is FinalEvent -> finalRound.apply(_state, event).bind()
+            is AuctionEvent -> ensureNotNull(_state.advanceAuction(event)) { GameError.InvalidEvent(event, _phase) }
 
             is SelectActivePlayer -> _state.copy(activePlayerId = event.playerId)
 
@@ -220,7 +237,7 @@ class GameEngine(
                 ensure(questionId !in _state.playedQuestionIds &&
                     _state.currentRound?.themes?.any { theme -> theme.questions.any { it.id == questionId } } == true
                 ) { GameError.QuestionUnavailable() }
-                _state.copy(
+                val selected = _state.copy(
                     currentQuestion = question,
                     playedQuestionIds = _state.playedQuestionIds + questionId,
                     answerAttempt = null,
@@ -232,9 +249,14 @@ class GameEngine(
                     buzzWindowOpenedAtNanos = null,
                     buzzes = emptyList(),
                 )
+                if (question.type == Question.Type.Stake) {
+                    ensureKnownPlayer(ensureNotNull(selected.activePlayerId) { GameError.ForbiddenSelection() }).bind()
+                    selected.startAuction()
+                } else selected
             }
 
-            is QuestionRevealed -> _state.withOpenBuzzWindow()
+            is QuestionRevealed -> if (_state.auctionMediaHold) _state.copy(auctionMediaHold = false)
+                else _state.withOpenBuzzWindow()
 
             // Both a phone Buzz and a Host Pick arrive here. In ShowingQuestion the
             // first one makes the Answering Player; in PlayerAnswering it is a Late Buzz.
@@ -325,7 +347,7 @@ class GameEngine(
             } else {
                 _state.copy(answerAttempt = null, isTimerPaused = false)
             }
-            is SkipQuestion -> _state.copy(
+            is SkipQuestion -> if (_state.auction != null) _state.exitQuestion() else _state.copy(
                 answerAttempt = null,
                 timerRemaining = 0,
                 isTimerPaused = false,
@@ -336,14 +358,7 @@ class GameEngine(
             is HostRejected -> finalizePlayerFailure(event, penalize = true).bind()
             is HostSkippedAnswer -> finalizePlayerFailure(event, penalize = false).bind()
 
-            is AnswerShown -> _state.copy(
-                currentQuestion = null,
-                answerAttempt = null,
-                failedBuzzPlayerIds = emptySet(),
-                skipVotePlayerIds = emptySet(),
-                timerRemaining = 0,
-                isTimerPaused = false,
-            )
+            is AnswerShown -> _state.exitQuestion()
 
             is SkipRound -> {
                 val allRoundIds = _state.currentRound
@@ -367,7 +382,14 @@ class GameEngine(
         }
     }
 
+    private fun GameState.exitQuestion() = copy(
+        currentQuestion = null, answerAttempt = null, auction = null, auctionMediaHold = false,
+        failedBuzzPlayerIds = emptySet(), skipVotePlayerIds = emptySet(),
+        timerRemaining = 0, answerTimerRemaining = 0, isTimerPaused = false,
+    )
+
     private fun finalizePlayerSuccess(event: GameEvent, multiplier: ScoreMultiplier): Either<GameError, GameState> = either {
+        if (_state.auction != null) return@either _state.settleAuction(multiplier)
         val playerId = ensureNotNull(_state.answeringPlayerId) { GameError.InvalidEvent(event, _phase) }
         val question = ensureNotNull(_state.currentQuestion) { GameError.InvalidEvent(event, _phase) }
         _state.updatePlayer(playerId) { player ->
@@ -388,6 +410,7 @@ class GameEngine(
         event: GameEvent,
         penalize: Boolean,
     ): Either<GameError, GameState> = either {
+        if (_state.auction != null) return@either _state.settleAuction(null)
         val pid = ensureNotNull(_state.answeringPlayerId) { GameError.InvalidEvent(event, _phase) }
         val question = ensureNotNull(_state.currentQuestion) { GameError.InvalidEvent(event, _phase) }
         val newFailedIds = _state.failedBuzzPlayerIds + pid
@@ -430,8 +453,11 @@ class GameEngine(
             ?: if (_state.isGameOver) GamePhase.GameOver else GamePhase.ChoosingPlayer
         is FinalEvent -> _state.finalRound?.phase ?: GamePhase.RoundEnd
         is SelectActivePlayer -> GamePhase.ChoosingQuestion
-        is QuestionSelected, is PlayerSelectedQuestion -> GamePhase.RevealingQuestion
-        is QuestionRevealed, is RejectedOptionShown -> GamePhase.ShowingQuestion
+        is QuestionSelected, is PlayerSelectedQuestion ->
+            if (_state.auction != null) GamePhase.Auction else GamePhase.RevealingQuestion
+        is AuctionEvent -> if (_state.auction?.stage == AuctionStage.ANSWER) GamePhase.PlayerAnswering else GamePhase.Auction
+        is QuestionRevealed, is RejectedOptionShown ->
+            if (_state.auction != null) GamePhase.PlayerAnswering else GamePhase.ShowingQuestion
         is PlayerBuzzed -> GamePhase.PlayerAnswering
         is PlayerSkipped -> {
             val newSkipVotes = oldState.skipVotePlayerIds + event.playerId
@@ -442,18 +468,14 @@ class GameEngine(
             }
         }
         is TimerExpired -> if (_state.isTimerPaused) GamePhase.ShowingQuestion else GamePhase.ShowingAnswer
-        is SkipQuestion -> GamePhase.ShowingAnswer
+        is SkipQuestion -> if (oldState.auction != null) afterQuestion() else GamePhase.ShowingAnswer
         is HostAccepted -> GamePhase.ShowingAnswer
         // Failure bookkeeping is cleared when the last eligible player answers.
         is SubmitOption -> if (event.playerId in _state.failedBuzzPlayerIds) GamePhase.ShowingRejectedOption
             else GamePhase.ShowingAnswer
         is HostRejected, is HostSkippedAnswer, is AnswerTimerExpired -> nextFailurePhase(oldState, oldState.answeringPlayerId)
         is SkipRound -> GamePhase.RoundEnd
-        is AnswerShown -> when {
-            _state.isGameOver -> GamePhase.GameOver
-            _state.isRoundComplete -> GamePhase.RoundEnd
-            else -> GamePhase.ChoosingQuestion
-        }
+        is AnswerShown -> afterQuestion()
         // The host picks a new chooser when the current one is removed.
         is PlayerLeft -> if (_phase == GamePhase.ChoosingQuestion && oldState.activePlayerId == event.playerId) GamePhase.ChoosingPlayer else _phase
         // Phase-preserving events: every arm keeps the FSM in `_phase`.
@@ -462,7 +484,14 @@ class GameEngine(
         is TimerTick, is AdjustPlayerScore, is AnswerTimerTick, is SubmitPoint -> _phase
     }
 
+    private fun afterQuestion() = when {
+        _state.isGameOver -> GamePhase.GameOver
+        _state.isRoundComplete -> GamePhase.RoundEnd
+        else -> GamePhase.ChoosingQuestion
+    }
+
     private fun nextFailurePhase(oldState: GameState, playerId: UUID?): GamePhase {
+        if (oldState.auction != null) return GamePhase.ShowingAnswer
         val newFailedIds =
             if (playerId != null) oldState.failedBuzzPlayerIds + playerId
             else oldState.failedBuzzPlayerIds

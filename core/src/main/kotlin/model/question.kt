@@ -15,6 +15,7 @@ data class Question<T: Question.Type>(
     sealed interface Type {
         data object Simple : Type
         data object Stake : Type
+        data object StakeAll : Type
         data object NoRisk : Type
 
         data class Secret(

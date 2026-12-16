@@ -4,6 +4,7 @@ import com.sick.model.Answer
 import com.sick.model.Content
 import com.sick.model.Content.Media.Source
 import com.sick.model.Package
+import com.sick.model.Question
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipEntry
@@ -201,6 +202,48 @@ class SiqPackTest {
     }
 
     @Test
+    fun `an auction-only pack keeps modern options and points and legacy spoken scenarios`() {
+        val options = """<param name="answerType">select</param>
+            <param name="answerOptions"><param name="A"><item>One</item></param></param>"""
+        val pack = open(
+            question(100, item("video", "clip.mp4"), type = "stake", params = options),
+            question(200, image("map.png"), "0.2,0.4", type = "stake", params = point(null)),
+            legacyAuction("""<atom>Listen</atom><atom type="voice">@song.mp3</atom>
+                <atom type="marker"/><atom>Explanation</atom>"""),
+            files = mapOf("Audio/song.mp3" to "a", "Images/map.png" to "i", "Video/clip.mp4" to "v"),
+        )
+        val questions = pack.questions()
+        assertEquals(listOf(100, 200, 300), questions.map { it.price })
+        questions.forEach { assertIs<Question.Type.Stake>(it.type) }
+        assertEquals(Content.Type.Video, assertIs<Content.Media>(questions[0].contents.single()).type)
+        assertEquals("One", assertIs<Answer.Select>(questions[0].answer).options.single().answer)
+        assertEquals(questions[1].contents.single(), assertIs<Answer.Point>(questions[1].answer).image)
+        val (prompt, audio) = questions[2].contents
+        assertEquals(Content.Text("Listen"), prompt)
+        assertEquals(Content.Type.Audio, assertIs<Content.Media>(audio).type)
+        assertEquals(2, questions[2].contents.size)
+        assertEquals(Answer.Simple(listOf("A"), emptyList(), listOf(Content.Text("Explanation"))), questions[2].answer)
+    }
+
+    @Test
+    fun `mixed packs skip private stakes and broken auctions without losing playable questions`() {
+        val pack = open(
+            question(100, text("Q")),
+            question(200, text("Q"), type = "stakeAll"),
+            legacyAuction("<atom>Q</atom>"),
+            question(400, text(" "), type = "stake"),
+            question(500, image("gone.png"), type = "stake"),
+            question(600, text("Where?"), "0.2,0.4", type = "stake", params = point(null)),
+            question(700, text("Q"), type = "stake", params = """<param name="answerType">select</param>"""),
+            """<question price="800" type="stake"><scenario><atom>Q</atom></scenario></question>""",
+            question(900, text("Q"), type = "stake"),
+        )
+        assertEquals(listOf(100, 300, 900), pack.questions().map { it.price })
+        assertIs<Question.Type.Stake>(pack.questions()[1].type)
+        assertIs<Answer.Simple>(pack.questions()[2].answer)
+    }
+
+    @Test
     fun `final aliases keep only playable original first questions in named themes`() {
         fun theme(name: String, body: String) = """<theme name="$name"><questions>$body</questions></theme>"""
         val fallback = question(999, text("never promote"))
@@ -210,6 +253,7 @@ class SiqPackTest {
         val invalid = theme("", fallback) + theme("Empty", "") +
             theme("Missing", question(10, image("gone.png")) + fallback) +
             theme("Auction", question(11, text("Q"), type = "stake") + fallback) +
+            theme("Legacy auction", legacyAuction("<atom>Q</atom>") + fallback) +
             theme("Unknown", question(12, text("Q"), type = "unknown") + fallback) +
             theme("No right answer", """<question><scenario><atom>Q</atom></scenario></question>""" + fallback) +
             theme("No prompt", question(13, "") + fallback)
@@ -257,7 +301,7 @@ class SiqPackTest {
                 ${questions.joinToString("\n")}
               </questions></theme></themes></round></rounds>
             </package>
-        """.trimIndent()
+        """.trim()
 
         fun question(
             price: Int,
@@ -274,6 +318,14 @@ class SiqPackTest {
                 $params
               </params>
               <right><answer>$answer</answer></right>
+            </question>
+        """
+
+        fun legacyAuction(atoms: String) = """
+            <question price="300">
+              <type name="auction" />
+              <scenario>$atoms</scenario>
+              <right><answer>A</answer></right>
             </question>
         """
 

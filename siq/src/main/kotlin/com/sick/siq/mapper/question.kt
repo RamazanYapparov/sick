@@ -17,10 +17,17 @@ internal fun XmlQuestion.toDomain(files: PackFiles, final: Boolean): Question<*>
         null, "", "simple", "stakeAll", "forAll" -> Question.Type.Simple
         else -> unplayable("unsupported final question type \"$type\"")
     } else toQuestionType()
-    val contents = toContent(files)
-    if (final && contents.none { it !is Content.Text || it.text.isNotBlank() }) unplayable("empty question")
+    val items = findParamByName("question")?.item ?: scenario?.atom.orEmpty()
+    // Legacy auction scenarios put the answer after a marker in the same list.
+    val marker = if (type == "auction") items.indexOfFirst { it.type == "marker" } else -1
+    val prompt = if (marker < 0) items else items.subList(0, marker)
+    val contents = prompt.mapNotNull { it.toContentOrNull(files) }
+    if ((final || mappedType == Question.Type.Stake) && contents.none { it !is Content.Text || it.text.isNotBlank() }) {
+        unplayable("empty question")
+    }
     if (right?.answer == null) unplayable("missing answer")
-    val answer = toAnswer(contents, files)
+    val answer = if (marker < 0) toAnswer(contents, files)
+        else toSimpleAnswer(files, items.subList(marker + 1, items.size))
     if (answer is Answer.Select && answer.options.none { it.correct }) {
         unplayable("no correct option")
     }
@@ -34,7 +41,8 @@ internal fun XmlQuestion.toDomain(files: PackFiles, final: Boolean): Question<*>
 
 private fun XmlQuestion.toQuestionType(): Question.Type = when (type) {
     null, "", "simple", "forAll" -> Question.Type.Simple
-    "stake", "stakeAll" -> Question.Type.Stake
+    "stake", "auction" -> Question.Type.Stake
+    "stakeAll" -> Question.Type.StakeAll
     "noRisk" -> Question.Type.NoRisk
     "secret", "secretPublicPrice" /* todo account this type as well */ ->
         Question.Type.Secret(
@@ -70,10 +78,13 @@ private fun XmlQuestion.toAnswer(contents: List<Content>, files: PackFiles): Ans
     else -> toSimpleAnswer(files)
 }
 
-private fun XmlQuestion.toSimpleAnswer(files: PackFiles) = Answer.Simple(
+private fun XmlQuestion.toSimpleAnswer(
+    files: PackFiles,
+    items: List<Item> = findParamByName("answer")?.item.orEmpty(),
+) = Answer.Simple(
     right = right.answer,
     wrong = wrong?.answer.orEmpty(),
-    contents = findParamByName("answer")?.item.orEmpty().mapNotNull { it.toContentOrNull(files) },
+    contents = items.mapNotNull { it.toContentOrNull(files) },
 )
 
 /** Parses `x,y[,aspectRatio]` as written by SIQuester on the first image in [contents]; null when the answer is malformed. */
@@ -115,11 +126,6 @@ private fun Item.toContentOrNull(files: PackFiles): Content? = if (type == null 
         Content.Media.Source.Remote(url)
     }
     Content.Media(mediaType, source)
-}
-
-private fun XmlQuestion.toContent(files: PackFiles): List<Content> {
-    val items = firstParamByName("question")?.item ?: scenario?.atom.orEmpty()
-    return items.mapNotNull { it.toContentOrNull(files) }
 }
 
 private fun XmlQuestion.findParamByName(name: String) = params?.param.orEmpty().find { it.name == name }

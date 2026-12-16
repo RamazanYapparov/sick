@@ -25,7 +25,7 @@ Time from the opening of the current Buzz Window to the moment a Buzz reaches th
 _Avoid_: Click time, buzz time, latency
 
 **Answering Player**:
-The player who currently has the right to answer: the first eligible Buzz in the Buzz Window, or a Host Pick.
+The player who currently has the right to answer through a Buzz, a Host Pick or a winning Bid.
 _Avoid_: Buzzer, winner
 
 **Late Buzz**:
@@ -39,11 +39,11 @@ _Avoid_: Manual buzz
 ### Questions
 
 **Chooser**:
-The player who picks the next question on the board. At the start of each regular round the host names the Chooser from the players with the lowest score; afterwards the role passes to the player who answers correctly. The Chooser keeps the role while the question plays and may buzz like anyone else.
+The player who picks the next question on the board. At the start of each regular round the host names the Chooser from the players with the lowest score. A correct answer transfers the role, as does winning an Auction, even before answering.
 _Avoid_: Active player, board controller
 
 **Answer Option**:
-One labelled choice on a question with SIQ `answerType="select"`. An option's position identifies it even when text repeats. A player submits one option. Several options can each be correct. The engine scores the choice automatically at full value using the Pack key. In a regular round only the Answering Player may submit. A wrong choice appears on the Shared Display for two seconds before a new Buzz Window opens. In a final each player's choice stays private until their turn in Final Review, when it settles automatically.
+One labelled choice on a question with SIQ `answerType="select"`. An option's position identifies it even when text repeats. A player submits one option. Several options can each be correct. The engine scores the choice automatically at full value using the Pack key. In a regular round only the Answering Player may submit. If another Buzz Window is possible, a wrong choice appears on the Shared Display for two seconds before it opens. In a final each player's choice stays private until their turn in Final Review, when it settles automatically.
 
 **Point Answer**:
 A spot on the first question image (SIQ `answerType="point"`). The Answering Player marks it on their phone or answers aloud. Submitting stops the regular answer timer. In a final each finalist submits independently, and only the current player’s point appears during Final Review. The host judges every submitted point and sees a suggested verdict when the Pack supplies a positive radius (`answerDeviation`). The Shared Display marks the target only with the correct answer.
@@ -56,6 +56,17 @@ _Avoid_: Repeat, replay sound
 **Media Hold**:
 The stretch while the question's audio and video play for the first time, one after another in pack order, during which the question timer does not run. A failing media passes the turn to the next one. It ends after the first playback of the last media, or when the host skips it.
 _Avoid_: Media pending, waiting for media
+
+### Auctions
+
+**Auction**:
+A regular question for which players compete publicly for one exclusive attempt. The Chooser opens. The winner becomes the next Chooser and answers without a Buzz Window.
+
+**Bid**:
+A public offer to play for a particular amount instead of the board price. Unlike a private final Stake, a Bid must beat the previous one. Passing withdraws a player for this Auction only.
+
+**All in**:
+A voluntary Bid of the player's entire score frozen when bidding opened. Only a higher All in can beat it. A forced opening at the board price is not All in.
 
 ### Finals
 
@@ -77,7 +88,7 @@ Players appear in ascending score order frozen at review entry. Each answer appe
 ### Judging
 
 **Score Multiplier**:
-The scale (x0.5, x1 or x2) the host applies to the question price or final stake when accepting an answer. x0.5 rounds up. Only the host sees the multiplier controls. They are unavailable for Answer Options. The Shared Display shows the original stake and signed score change after a final verdict. A wrong answer always costs the full price or stake.
+The scale (x0.5, x1 or x2) the host applies to the question price, winning Bid or final Stake when accepting an answer. x0.5 rounds up. Only the host sees the multiplier controls. They are unavailable for Answer Options. The Shared Display shows the original Bid or Stake and signed score change after judgment. A wrong answer always costs the full amount.
 _Avoid_: Bonus, coefficient
 
 ### Packs

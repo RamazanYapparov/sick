@@ -55,8 +55,9 @@ A snapshot is `{"type":"state","view":{...}}`, containing:
 | `round`, `chooser` | Current round and Chooser names, nullable |
 | `player` | `id`, `name`, `score`, and `role` (`player`, `chooser`, `answering`) |
 | `status`, `paused` | Audience status text and pause flag |
-| `actions` | Advisory `buzz`, `skip`, `select` booleans |
+| `actions` | Advisory booleans: `buzz`, `skip`, `select`, `bid`, `pass` and the answer and final actions below |
 | `board` | Chooser only during ChoosingQuestion; otherwise null |
+| `auction` | Public auction state and, for the current bidder only, a turn and bid limits; otherwise null |
 | `choice` | The identified player's Answer Options or submission status, otherwise null |
 | `point` | The identified player's Point Answer image reference or submission status, otherwise null |
 
@@ -96,6 +97,43 @@ Compatibility HTTP routes retain 200 for accepted Buzz/Skip, 409 `Too slow` for 
 recorded Late Buzz, 410 for an absent player when checked by the engine, 400 for
 invalid requests, and 503 when the supplied pause gate denies the action.
 
+## Open auctions
+
+The board never marks an auction. Once selected, `phase` is `Auction` for
+`auction.stage` values `BIDDING`, `TIE` and `WINNER`. Bidding starts immediately. Everyone
+sees the leader's name (`leader`), current `bid`, `allIn` flag, current
+`bidder` name and `remaining` seconds. Names and amounts are null when not
+yet determined. During a tie the host chooses who bids next. No phone gets
+the question, choices or image reference during these stages.
+
+Only the current bidder receives non-null `turnId`, `minimum`, `maximum`
+and `step`. `minimum` is the lowest legal amount. An ordinary bid must be
+in range and a multiple of `step`. The frozen `maximum` is always All in,
+even off step. When both limits coincide, only All in is possible. All in
+fills the local field; only Bid commits it. `canPass` is false on the opening
+turn and for all observers. A pass is permanent for this auction, not a Skip
+vote. Examples from different turns:
+
+```json
+{"type":"bid","requestId":4,"turnId":"620ae28e-c75d-45ca-9e0e-084f9b37ec9b","amount":550}
+{"type":"pass","requestId":5,"turnId":"4917cfdd-9839-433b-b5cc-66276eb795ce"}
+```
+
+Check `actions.bid` and `actions.pass`. Pause disables both without changing
+the turn or local amount. Keep edits only for the same connected turn.
+Each new turn has a fresh UUID, even for the same bidder. On reconnect
+use the authoritative snapshot and never resend. Only the first legal
+decision from a phone, host or timeout counts. An expired turn or invalid
+bid is rejected, even when the bidder has another turn.
+
+`auction` stays present through `ANSWER` (`PlayerAnswering`) and `RESULT`
+(`ShowingAnswer`), with the winner as `leader` and the winning `bid`.
+`remaining` is null during judgment of a submitted point and at result.
+Buzz and Skip are unavailable. Only the winner can submit an option or
+point using the regular commands below, starting immediately on reveal.
+The host judges spoken answers. Public bids are unrelated to private
+Final Round stakes.
+
 ## Answer Options
 
 For SIQ `answerType="select"`, `choice` appears during `PlayerAnswering` for
@@ -121,7 +159,8 @@ is final. The existing `select` command always picks a board question.
 {"type":"submit","requestId":9,"questionId":"e22a3595-b7dd-4c27-8bee-ec2977f4f61c","step":"cc93c7ac-554d-43c3-807a-278ce9ec5651","version":1,"optionId":2}
 ```
 
-- A regular `attemptId` is a UUID assigned on the winning Buzz or Host Pick.
+- A regular `attemptId` is a UUID assigned on the winning Buzz, Host Pick
+  or auction question reveal.
   It survives Late Buzzes, ticks and pause. On rejection with eligible players
   remaining, `ShowingRejectedOption` blocks Buzz for two seconds. Each new
   Answering Player gets a new attempt.
@@ -209,5 +248,5 @@ are rejected. No player action is available while paused.
   Anyone joining under the same name has that player's access. See
   [ADR 0006](adr/0006-final-drafts-and-disclosure.md).
 
-No view sends stake amounts, someone else's drafts, locked text or Pack
+No view sends private final stake amounts, someone else's drafts, locked text or Pack
 solutions to a phone. The desktop windows show readiness during collection.

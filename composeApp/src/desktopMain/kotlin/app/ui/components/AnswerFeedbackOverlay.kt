@@ -8,12 +8,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
+import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -25,7 +26,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,15 +61,29 @@ internal fun AnswerFeedbackOverlay(feedback: AnswerFeedback) {
         Verdict.Wrong -> Icons.Default.Cancel to "Wrong"
         Verdict.TimedOut -> Icons.Default.TimerOff to "Time’s up"
     }
+    val background = MaterialTheme.colors.background
+    val badgeHeight = sizes.gap * 3
     Box(
         Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value }.drawBehind {
-            drawRect(accent, alpha = 0.1f * pulse.value)
-            drawRect(accent, alpha = pulse.value, style = Stroke(width = sizes.gap.toPx() * 1.5f))
+            // Hide the original header on both sides of the badge until the overlay fades.
+            drawRect(background, size = size.copy(height = (sizes.gap + badgeHeight).toPx()))
+            val radius = sizes.corner.toPx()
+            val stroke = sizes.gap.toPx() / 2
+            drawRoundRect(accent, cornerRadius = CornerRadius(radius), alpha = 0.1f * pulse.value)
+            inset(stroke / 2) {
+                drawRoundRect(
+                    accent, cornerRadius = CornerRadius(radius - stroke / 2),
+                    alpha = pulse.value, style = Stroke(stroke),
+                )
+            }
         },
+        contentAlignment = Alignment.TopCenter,
     ) {
         Row(
-            Modifier.fillMaxWidth().height(sizes.title.value.dp * 2.25f)
-                .background(accent).padding(horizontal = sizes.gap),
+            Modifier.padding(top = sizes.gap, start = sizes.padding, end = sizes.padding)
+                .height(badgeHeight)
+                .background(accent, RoundedCornerShape(sizes.corner))
+                .padding(horizontal = sizes.padding),
             horizontalArrangement = Arrangement.spacedBy(sizes.gap, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {

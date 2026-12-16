@@ -7,6 +7,7 @@ sealed class GamePhase(val name: String) {
     data object RevealingQuestion : GamePhase("RevealingQuestion")
     data object ShowingQuestion : GamePhase("ShowingQuestion")
     data object PlayerAnswering : GamePhase("PlayerAnswering")
+    data object ShowingRejectedOption : GamePhase("ShowingRejectedOption")
     data object ShowingAnswer : GamePhase("ShowingAnswer")
     sealed class Final(name: String) : GamePhase(name)
     data object FinalThemeElimination : Final("FinalThemeElimination")

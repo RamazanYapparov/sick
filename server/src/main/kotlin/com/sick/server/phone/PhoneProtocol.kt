@@ -46,13 +46,18 @@ internal fun parseMessage(text: String): ClientMessage {
         return UUID.fromString(raw).also { require(it.toString().equals(raw, ignoreCase = true)) }
     }
     val type = string("type")
+    val option = type == "submit" && node.has("optionId")
     val fields = when (type) {
         "identify" -> setOf("type", "version", "playerId")
         "buzz", "skip" -> setOf("type", "requestId")
         "select" -> setOf("type", "requestId", "questionId", "selectionTurn")
         "removeTheme" -> setOf("type", "requestId", "step", "themeId")
         "confirmStake" -> setOf("type", "requestId", "step", "amount")
-        "draft", "submit" -> setOf("type", "requestId", "step", "version", "text")
+        "draft", "submit" -> when {
+            !option -> setOf("type", "requestId", "step", "version", "text")
+            node.has("attemptId") -> setOf("type", "requestId", "attemptId", "questionId", "optionId")
+            else -> setOf("type", "requestId", "step", "version", "questionId", "optionId")
+        }
         else -> throw IllegalArgumentException("Unsupported message type")
     }
     require(node.fieldNames().asSequence().all { it in fields }) { "Unexpected field" }
@@ -81,12 +86,24 @@ internal fun parseMessage(text: String): ClientMessage {
             val amount = integer("amount")
             fun(player: UUID) = ConfirmStake(step, player, amount)
         }
-        else -> {
+        else -> if (option && node.has("attemptId")) {
+            val attempt = uuid("attemptId")
+            val question = uuid("questionId")
+            val choice = integer("optionId")
+            fun(player: UUID) = SubmitOption(player, question, attempt, choice)
+        } else {
             val step = uuid("step")
             val version = number("version")
-            val answer = string("text")
-            require(answer.length <= MAX_FINAL_TEXT && version in 1..9_007_199_254_740_991L)
-            fun(player: UUID) = WriteFinalAnswer(step, player, version, answer, submit = type == "submit")
+            require(version in 1..9_007_199_254_740_991L)
+            if (option) {
+                val question = uuid("questionId")
+                val choice = integer("optionId")
+                fun(player: UUID) = SubmitFinalOption(step, player, version, question, choice)
+            } else {
+                val answer = string("text")
+                require(answer.length <= MAX_FINAL_TEXT)
+                fun(player: UUID) = WriteFinalAnswer(step, player, version, answer, submit = type == "submit")
+            }
         }
     }
     return ClientMessage(type, requestId = id, command = command)
@@ -109,13 +126,14 @@ internal fun dispatchPhoneCommand(engine: GameEngine, event: GameEvent): Pair<Co
                 is GameError.StaleSelection -> "stale_turn"
                 is GameError.QuestionUnavailable, is GameError.QuestionNotFound -> "question_unavailable"
                 is GameError.InvalidEvent -> if (observed.snapshot.state.isTimerPaused &&
-                    (event is PlayerBuzzed || event is PlayerSkipped || event is FinalPlayerEvent)
+                    (event is PlayerBuzzed || event is PlayerSkipped || event is SubmitOption || event is FinalPlayerEvent)
                 ) "paused" else "wrong_phase_or_ineligible"
             }
             val message = when {
                 error !is GameError.InvalidEvent -> error.message
                 reason == "paused" -> "Game is paused"
                 event is FinalPlayerEvent -> "This final action is no longer available"
+                event is SubmitOption -> "This answer is no longer available"
                 event is PlayerBuzzed -> "Buzz is unavailable right now"
                 event is PlayerSkipped -> "Skip is unavailable right now"
                 else -> "Question selection is unavailable right now"

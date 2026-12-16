@@ -76,6 +76,8 @@ sealed interface Panel {
         val options: List<PackAnswer.Select.Option>?,
         /** Marks the correct option; only the host sees it before the answer is shown. */
         val revealCorrectOption: Boolean,
+        /** The wrong choice is highlighted until the next Buzz Window. */
+        val rejectedOptionId: Int?,
         val timer: TimerView?,
         /** Only the Shared Display makes sound: the host shows video muted and audio as progress. */
         val ownsSound: Boolean,
@@ -163,7 +165,9 @@ sealed interface HostControls {
         val canPick: Boolean,
     ) : HostControls
 
-    data class Answering(val playerName: String, val timer: TimerView) : HostControls
+    data class Answering(val playerName: String, val timer: TimerView, val canJudge: Boolean) : HostControls
+
+    data object ShowingRejectedOption : HostControls
 
     data object ShowingAnswer : HostControls
 
@@ -308,6 +312,7 @@ private fun questionPanel(
                     if (host) it else it.copy(correct = false)
                 },
                 revealCorrectOption = host,
+                rejectedOptionId = state.answerAttempt?.optionId?.takeIf { phase == GamePhase.ShowingRejectedOption },
                 timer = timerView(state, phase),
                 ownsSound = !host,
                 fitsText = !host,
@@ -403,7 +408,9 @@ private fun hostControls(state: GameState, phase: GamePhase, playback: PlaybackV
         GamePhase.PlayerAnswering -> HostControls.Answering(
             playerName = nameOf(state.answeringPlayerId) ?: "Unknown",
             timer = answerTimer(state),
+            canJudge = state.currentQuestion?.answer !is PackAnswer.Select,
         )
+        GamePhase.ShowingRejectedOption -> HostControls.ShowingRejectedOption
         GamePhase.ShowingAnswer -> HostControls.ShowingAnswer
         GamePhase.RoundEnd -> HostControls.RoundEnd(lastRound = state.onLastRound)
         GamePhase.GameOver -> HostControls.GameOver

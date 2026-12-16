@@ -57,11 +57,12 @@ A snapshot is `{"type":"state","view":{...}}`, containing:
 | `status`, `paused` | Audience status text and pause flag |
 | `actions` | Advisory `buzz`, `skip`, `select` booleans |
 | `board` | Chooser only during ChoosingQuestion; otherwise null |
+| `choice` | The identified player's Answer Options or submission status, otherwise null |
 
 The board contains `selectionTurn` and `themes`. Fully played themes are omitted.
 Each theme has `name` and
 `questions`; each question has only `id`, `price`, and `played`. No Pack metadata,
-question text, Pack answer, media, or local path is serialized. All text is rendered
+question text, answer key, media, or local path is serialized. All text is rendered
 as text on the phone. A phone ignores snapshots at or below its current revision
 within a connection. A fresh connection's initial snapshot is authoritative.
 
@@ -94,6 +95,44 @@ Compatibility HTTP routes retain 200 for accepted Buzz/Skip, 409 `Too slow` for 
 recorded Late Buzz, 410 for an absent player when checked by the engine, 400 for
 invalid requests, and 503 when the supplied pause gate denies the action.
 
+## Answer Options
+
+For SIQ `answerType="select"`, `choice` appears during `PlayerAnswering` for
+the Answering Player only, during the resulting regular reveal for that
+same player, or during `FinalAnswering` for each finalist. It contains
+`questionId`, `attemptId`, `locked`, `verdict` and an ordered `options` array.
+Each entry has exactly `id` (zero-based position in this question), `label`
+and `text`. Labels and text are plain text and can repeat. The array is
+empty once locked. No view echoes the submitted ID or the answer key.
+
+A regular submission settles immediately. Only the submitting phone gets
+`choice.verdict` (`correct` or `wrong`) during `ShowingAnswer` or
+`ShowingRejectedOption`. Otherwise it is null. A command result of `accepted`
+means the submission was valid regardless of the verdict. In a final the
+choice stays private until that player's reveal. The player's `status` then
+shows the result and their score includes the full stake change.
+
+Use `submit` for one option. The first example is regular and the second
+is final. The existing `select` command always picks a board question.
+
+```json
+{"type":"submit","requestId":8,"questionId":"59c95f6e-cb85-413d-a05a-4f59688455eb","attemptId":"e644e69a-a544-401e-b57c-3a50761dabfc","optionId":0}
+{"type":"submit","requestId":9,"questionId":"e22a3595-b7dd-4c27-8bee-ec2977f4f61c","step":"cc93c7ac-554d-43c3-807a-278ce9ec5651","version":1,"optionId":2}
+```
+
+- A regular `attemptId` is a UUID assigned on the winning Buzz or Host Pick.
+  It survives Late Buzzes, ticks and pause. On rejection with eligible players
+  remaining, `ShowingRejectedOption` blocks Buzz for two seconds. Each new
+  Answering Player gets a new attempt.
+- In a final, `attemptId` is null. Use the latest `finalRound.step` and
+  `finalRound.version + 1`. The step changes across pause and resume.
+  Keep local input for the same round index and question through that change.
+  `finalRound.draft` is null and text commands are rejected.
+- Check `actions.submit` and disable input while paused, pending or offline.
+  Keep edits local. Only the first valid submission locks the player's answer.
+  After reconnect use the new snapshot and discard unsent input. An option
+  still unsubmitted when final collection closes counts as missing.
+
 ## Final rounds
 
 Use the same identified socket, request IDs, result cache and revision rules.
@@ -117,7 +156,7 @@ are rejected. No player action is available while paused.
 - `limit` is the player's maximum during betting. `confirmed` indicates a fixed
   stake. All in edits the phone field locally. Only `confirmStake` sends an
   integer amount between 1 and the limit. Unconfirmed stakes default to 1.
-- `draft` and `version` are available only while editing the player's own
+- For text answers, `draft` and `version` are available only while editing the player's own
   answer, initially an empty string and 0. Both commands send the full text
   and exactly the next version. The limit is 512 UTF-16 code units, allowing
   even fully escaped input inside the 4096-byte message. The page sends at

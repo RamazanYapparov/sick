@@ -74,7 +74,8 @@ internal fun AnswerFeedbackOverlay(feedback: AnswerFeedback) {
             Text(label, color = ink, fontWeight = FontWeight.ExtraBold, fontSize = sizes.title, maxLines = 1)
             Spacer(Modifier.width(1.dp).height(sizes.title.value.dp).background(ink.copy(alpha = 0.4f)))
             Text(
-                feedback.playerName, color = ink, fontWeight = FontWeight.Medium, fontSize = sizes.title,
+                feedback.choice?.let { "${feedback.playerName} · $it" } ?: feedback.playerName,
+                color = ink, fontWeight = FontWeight.Medium, fontSize = sizes.title,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }

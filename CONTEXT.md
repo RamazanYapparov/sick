@@ -39,8 +39,11 @@ _Avoid_: Manual buzz
 ### Questions
 
 **Chooser**:
-The player who picks the next question on the board. At the start of each regular round the host names the Chooser from the players with the lowest score; afterwards the role passes to the player whose answer the host accepts. The Chooser keeps the role while the question plays and may buzz like anyone else.
+The player who picks the next question on the board. At the start of each regular round the host names the Chooser from the players with the lowest score; afterwards the role passes to the player who answers correctly. The Chooser keeps the role while the question plays and may buzz like anyone else.
 _Avoid_: Active player, board controller
+
+**Answer Option**:
+One labelled choice on a question with SIQ `answerType="select"`. An option's position identifies it even when text repeats. A player submits one option. Several options can each be correct. The engine scores the choice automatically at full value using the Pack key. In a regular round only the Answering Player may submit. A wrong choice appears on the Shared Display for two seconds before a new Buzz Window opens. In a final each player's choice stays private until their turn in Final Review, when it settles automatically.
 
 **Point Answer**:
 An answer that is a spot on the question image (SIQ `answerType="point"`), with an accepted radius (`answerDeviation`). The host sees the spot marked on the image while the question plays; the Shared Display marks it only when the answer is shown. Players answer aloud in regular rounds and describe the spot in writing in a final. The host judges.
@@ -57,7 +60,7 @@ _Avoid_: Media pending, waiting for media
 ### Finals
 
 **Final Round**:
-A round with one shared question, private stakes and written answers. All players registered at entry take part. There is no Chooser or Buzz Window.
+A round with one shared question, private stakes and written answers or Answer Options. All players registered at entry take part. There is no Chooser or Buzz Window.
 
 **Theme Elimination**:
 Players take turns removing themes until one remains. Score groups freeze at round entry. The host resolves ties and may remove a theme on the current player's behalf.
@@ -66,7 +69,7 @@ Players take turns removing themes until one remains. Score groups freeze at rou
 The base value of a final answer before any Score Multiplier. The limit freezes when betting opens. All in fills the maximum. A stake becomes final on confirmation or automatic assignment.
 
 **Draft**:
-The latest private text received by the engine for a player's final answer. A draft is editable until submission or the end of collection. Only a locked answer marks the player ready.
+The latest private text received by the engine for a player's final answer. A draft is editable until submission or the end of collection. Only a locked answer marks the player ready. An unsubmitted Answer Option stays on the phone and never counts as a Draft.
 
 **Final Review**:
 Players appear in ascending score order frozen at review entry. Each answer appears automatically one second after the player's name. Judgment reveals the stake and applies the score change once. A missing answer settles as wrong on reveal.
@@ -74,7 +77,7 @@ Players appear in ascending score order frozen at review entry. Each answer appe
 ### Judging
 
 **Score Multiplier**:
-The scale (x0.5, x1 or x2) the host applies to the question price or final stake when accepting an answer. x0.5 rounds up. Only the host sees the multiplier controls. The Shared Display shows the original stake and signed score change after a final verdict. A wrong answer always costs the full price or stake.
+The scale (x0.5, x1 or x2) the host applies to the question price or final stake when accepting an answer. x0.5 rounds up. Only the host sees the multiplier controls. They are unavailable for Answer Options. The Shared Display shows the original stake and signed score change after a final verdict. A wrong answer always costs the full price or stake.
 _Avoid_: Bonus, coefficient
 
 ### Packs

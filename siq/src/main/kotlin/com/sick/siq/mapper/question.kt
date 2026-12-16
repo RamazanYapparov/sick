@@ -20,8 +20,8 @@ internal fun XmlQuestion.toDomain(files: PackFiles, final: Boolean): Question<*>
     val contents = toContent(files)
     if (final && contents.none { it !is Content.Text || it.text.isNotBlank() }) unplayable("empty question")
     if (right?.answer == null) unplayable("missing answer")
-    val answer = toAnswer(contents, files, final)
-    if (final && answer is Answer.Select && answer.options.none { it.correct }) {
+    val answer = toAnswer(contents, files)
+    if (answer is Answer.Select && answer.options.none { it.correct }) {
         unplayable("no correct option")
     }
     return Question(
@@ -50,15 +50,19 @@ private fun XmlNumberSet.toPricingRule() = Question.Type.Secret.PricingRule(
     minimum = minimum, maximum = maximum, step = step
 )
 
-private fun XmlQuestion.toAnswer(contents: List<Content>, files: PackFiles, final: Boolean): Answer = when (findParamByName("answerType")?.value) {
+private fun XmlQuestion.toAnswer(contents: List<Content>, files: PackFiles): Answer = when (findParamByName("answerType")?.value) {
     "select" -> Answer.Select(
         firstParamByName("answerOptions")?.param.orEmpty().map {
             val label = it.name ?: unplayable("missing option name")
-            val text = it.item?.singleOrNull()?.value ?: unplayable("invalid option")
+            val item = it.item?.singleOrNull() ?: unplayable("invalid option")
+            if (item.isRef.equals("True", ignoreCase = true) || item.type !in listOf(null, "", "text", "say")) {
+                unplayable("unsupported non-text option")
+            }
+            val text = item.value ?: unplayable("missing option text")
             Answer.Select.Option(
                 name = label,
                 answer = text,
-                correct = right.answer.any { a -> a == label || a == it.value || (final && a == text) }
+                correct = right.answer.any { a -> a == label || a == text || a == it.value }
             )
         }
     )

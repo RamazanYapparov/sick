@@ -136,18 +136,22 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
                 )
             }
             is HostControls.Answering -> {
-                Text("Answering player: ${controls.playerName}. ${timerLabel(controls.timer)}")
+                val prompt = if (controls.canJudge) "Answering player: ${controls.playerName}"
+                    else "${controls.playerName} is choosing an answer on their phone"
+                Text("$prompt. ${timerLabel(controls.timer)}")
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PauseButton(controls.timer, controller)
-                    Spacer(Modifier.width(8.dp))
-                    VerdictButtons(onAccept = controller::markAnswerCorrect, onReject = controller::markAnswerWrong)
-                    Spacer(Modifier.width(8.dp))
+                    if (controls.canJudge) {
+                        VerdictButtons(onAccept = controller::markAnswerCorrect, onReject = controller::markAnswerWrong)
+                        Spacer(Modifier.width(8.dp))
+                    }
                     Button(onClick = controller::skipAnswer) {
                         Text("Skip Answer")
                     }
                 }
             }
+            HostControls.ShowingRejectedOption -> Text("Wrong answer. Buzz Window reopens shortly.")
             HostControls.ShowingAnswer -> {
                 Text("Answer revealed.")
                 Spacer(Modifier.height(8.dp))

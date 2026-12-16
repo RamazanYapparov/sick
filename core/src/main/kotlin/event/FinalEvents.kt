@@ -31,11 +31,23 @@ sealed interface FinalPlayerEvent : FinalEvent {
 data class RemoveTheme(override val step: UUID, override val playerId: UUID, val themeId: Int) : FinalPlayerEvent
 data class ConfirmStake(override val step: UUID, override val playerId: UUID, val amount: Int) : FinalPlayerEvent
 
+sealed interface FinalAnswerEvent : FinalPlayerEvent {
+    val version: Long
+}
+
+data class SubmitFinalOption(
+    override val step: UUID,
+    override val playerId: UUID,
+    override val version: Long,
+    val questionId: UUID,
+    val optionId: Int,
+) : FinalAnswerEvent
+
 /** Submit includes the current text, even if its last edit hasn't been sent as a draft. */
 data class WriteFinalAnswer(
     override val step: UUID,
     override val playerId: UUID,
-    val version: Long,
+    override val version: Long,
     val text: String,
     val submit: Boolean,
-) : FinalPlayerEvent
+) : FinalAnswerEvent

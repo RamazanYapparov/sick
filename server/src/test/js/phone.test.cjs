@@ -510,3 +510,105 @@ test('a conflicting edit from another tab is never overwritten by the draft time
   assert.equal(ws.sent[1].version, 2);
   assert.equal(ws.sent[1].text, 'local text');
 });
+
+const optionList = [
+  { id: 0, label: '<img>'.repeat(50), text: 'Жёлтый 猫' },
+  { id: 1, label: 'Б', text: 'Жёлтый 猫' }
+];
+function choiceView(revision, fields = {}) {
+  return snapshot({ revision, phase: 'PlayerAnswering', board: null, actions: { submit: true },
+    choice: { questionId: 'q', attemptId: 'a', locked: false, options: optionList, ...fields } });
+}
+function checkRadio(input) {
+  assert.equal(input.type, 'radio');
+  assert.equal(input.disabled, false);
+  input.checked = true;
+  input.events.change();
+}
+
+test('choice stays local through ticks and pause, pending and accepted submits cannot repeat', async () => {
+  const p = await phone(), ws = p.ready(undefined, choiceView(5));
+  const list = p.el('choice-options'), submit = p.el('submit-choice');
+  assert.ok(p.el('question-controls').hidden);
+  assert.ok(submit.disabled);
+  const [first, second] = list.querySelectorAll('input');
+  assert.equal(list.children[0].children[1].textContent, optionList[0].label);
+  assert.equal(list.children[0].children[2].textContent, 'Жёлтый 猫');
+  checkRadio(first);
+  checkRadio(second);
+  second.focus();
+  ws.receive({ type: 'state', view: choiceView(6) });
+  assert.equal(list.querySelectorAll('input')[1], p.document.activeElement);
+  ws.receive({ type: 'state', view: { ...choiceView(7), paused: true } });
+  assert.ok(second.disabled && submit.disabled);
+  submit.click();
+  assert.equal(ws.sent.length, 1);
+  ws.receive({ type: 'state', view: choiceView(8) });
+  assert.ok(second.checked);
+  submit.click();
+  assert.match(p.el('choice-status').textContent, /Submitting/);
+  assert.ok(second.disabled && submit.disabled);
+  ws.receive({ type: 'result', requestId: 1, outcome: 'rejected', revision: 8 });
+  assert.equal(submit.disabled, false);
+  submit.click();
+  assert.deepEqual(ws.sent[2], { type: 'submit', requestId: 2, questionId: 'q', attemptId: 'a', optionId: 1 });
+  ws.receive({ type: 'result', requestId: 2, outcome: 'accepted', revision: 9 });
+  submit.click();
+  assert.equal(ws.sent.length, 3);
+  assert.match(p.el('choice-status').textContent, /submitted/);
+  assert.equal(list.children.length, 0);
+  ws.receive({ type: 'state', view: choiceView(12, { attemptId: 'new' }) });
+  assert.ok(submit.disabled);
+  assert.notEqual(list.querySelectorAll('input')[1], second);
+});
+
+test('a lost option result reconnects to the lock without resending or showing a local choice', async () => {
+  const p = await phone(), ws = p.ready(undefined, choiceView(5));
+  checkRadio(p.el('choice-options').querySelectorAll('input')[0]);
+  p.el('submit-choice').click();
+  assert.equal(ws.sent[1].optionId, 0);
+  p.advance(5000);
+  assert.ok(p.el('submit-choice').disabled);
+  p.advance(500);
+  const next = p.ready(undefined, { ...choiceView(6, { locked: true, options: [], verdict: 'correct' }),
+    phase: 'ShowingAnswer', status: 'Correct' });
+  assert.equal(next.sent.length, 1);
+  assert.equal(p.el('choice-options').children.length, 0);
+  assert.equal(p.el('choice-status').textContent, 'Correct');
+  assert.equal(p.el('choice-status').dataset.verdict, 'correct');
+  assert.equal(p.el('choice-help').textContent, '');
+});
+
+test('a wrong verdict arriving before the submit result clears on the next attempt', async () => {
+  const p = await phone(), ws = p.ready(undefined, choiceView(5));
+  checkRadio(p.el('choice-options').querySelectorAll('input')[1]);
+  p.el('submit-choice').click();
+  ws.receive({ type: 'state', view: { ...choiceView(6, { locked: true, options: [], verdict: 'wrong' }),
+    phase: 'ShowingRejectedOption', status: 'Wrong' } });
+  ws.receive({ type: 'result', requestId: 1, outcome: 'accepted', revision: 6 });
+  assert.equal(p.el('choice-status').textContent, 'Wrong');
+  assert.equal(p.el('choice-status').dataset.verdict, 'wrong');
+  assert.ok(p.el('submit-choice').hidden);
+  ws.receive({ type: 'state', view: choiceView(12, { attemptId: 'fresh' }) });
+  assert.equal(p.el('choice-status').dataset.verdict, '');
+  assert.equal(p.el('choice-status').textContent, 'Choose one answer');
+});
+
+test('final choice survives a step change on pause and never sends a text draft', async () => {
+  function view(revision, step) {
+    return { ...finalView(revision, { step, draft: null, roundIndex: 1 }),
+      choice: choiceView(revision, { attemptId: null }).choice };
+  }
+  const p = await phone(), ws = p.ready(undefined, view(5, 'start'));
+  assert.ok(p.el('final').hidden);
+  checkRadio(p.el('choice-options').querySelectorAll('input')[0]);
+  ws.receive({ type: 'state', view: { ...view(6, 'paused'), paused: true } });
+  p.advance(1000);
+  ws.receive({ type: 'state', view: view(7, 'resumed') });
+  p.el('submit-choice').click();
+  assert.deepEqual(ws.sent[1], { type: 'submit', requestId: 1, questionId: 'q', step: 'resumed', version: 1, optionId: 0 });
+  ws.receive({ type: 'state', view: finalView(9, { draft: null, locked: true }, 'FinalReview') });
+  ws.receive({ type: 'result', requestId: 1, outcome: 'accepted', revision: 8 });
+  assert.ok(p.el('choice').hidden);
+  assert.equal(p.el('choice-options').children.length, 0);
+});

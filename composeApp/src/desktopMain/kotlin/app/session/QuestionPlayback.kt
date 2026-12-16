@@ -3,6 +3,7 @@ package app.session
 import app.state.QuestionDisplayItem
 import app.state.displayContents
 import app.state.isPlayable
+import app.state.optionText
 import com.sick.engine.EngineTransition
 import com.sick.engine.GameEngine
 import com.sick.engine.GameTimer
@@ -16,7 +17,9 @@ import com.sick.event.HostRejected
 import com.sick.event.HostSkippedAnswer
 import com.sick.event.PauseTimer
 import com.sick.event.QuestionRevealed
+import com.sick.event.RejectedOptionShown
 import com.sick.event.ResumeTimer
+import com.sick.event.SubmitOption
 import com.sick.event.TimerExpired
 import com.sick.event.TimerTick
 import com.sick.model.Answer
@@ -49,7 +52,7 @@ data class PlaybackView(
 
 enum class Verdict { Correct, Wrong, TimedOut }
 
-data class AnswerFeedback(val revision: Long, val playerName: String, val verdict: Verdict)
+data class AnswerFeedback(val revision: Long, val playerName: String, val verdict: Verdict, val choice: String? = null)
 
 /**
  * The media at [index] among the playable items of the content on screen (the
@@ -80,6 +83,7 @@ class QuestionPlayback(
         const val TIMER_OFFSET_SECONDS = 3
         const val REVEAL_DELAY_MS = 3_000L
         const val ANSWER_DELAY_MS = 4_000L
+        const val REJECTED_OPTION_MS = 2_000L
     }
 
     private data class Track(val index: Int, val ended: Boolean)
@@ -90,12 +94,7 @@ class QuestionPlayback(
         scope = scope,
         name = "question-timer",
     )
-    private val answerTimer = GameTimer(
-        onTick = { engine.process(AnswerTimerTick) },
-        onExpired = { engine.process(AnswerTimerExpired) },
-        scope = scope,
-        name = "answer-timer",
-    )
+    private var answerTimer: GameTimer? = null
     private var finalClock: Job? = null
     private var delayJob: Job? = null
 
@@ -113,7 +112,7 @@ class QuestionPlayback(
         get() {
             val isQuestion = phase == GamePhase.ShowingQuestion || phase == GamePhase.FinalAnswering
             val current = track
-            val paused = phase == GamePhase.PlayerAnswering || state.isTimerPaused
+            val paused = phase == GamePhase.PlayerAnswering || phase == GamePhase.ShowingRejectedOption || state.isTimerPaused
             return PlaybackView(
                 items = items,
                 media = current?.let { MediaSlot(it.index, generation, paused = paused && !it.ended) },
@@ -128,10 +127,13 @@ class QuestionPlayback(
         phase = transition.phase
         state = transition.state
         feedback = when (transition.event) {
+            is SubmitOption -> transition.feedback(
+                if (checkNotNull(state.submittedOption).correct) Verdict.Correct else Verdict.Wrong
+            )
             is HostAccepted -> transition.feedback(Verdict.Correct)
             HostRejected -> transition.feedback(Verdict.Wrong)
-            AnswerTimerExpired -> transition.feedback(Verdict.TimedOut)
-            HostSkippedAnswer -> null
+            is AnswerTimerExpired -> transition.feedback(Verdict.TimedOut)
+            HostSkippedAnswer, is RejectedOptionShown -> null
             // A skip or question timeout can reveal the answer without judging anyone.
             else -> if (phase == GamePhase.ShowingAnswer && transition.previousPhase != phase) null else feedback
         }
@@ -161,10 +163,9 @@ class QuestionPlayback(
         when (transition.event) {
             PauseTimer -> {
                 questionTimer.stop()
-                answerTimer.stop()
+                answerTimer?.stop()
             }
-            ResumeTimer ->
-                if (phase == GamePhase.PlayerAnswering) answerTimer.start(state.answerTimerRemaining)
+            ResumeTimer -> if (phase == GamePhase.PlayerAnswering) startAnswerTimer()
                 else startQuestionTimerIfDue(offsetSeconds = 0)
             else -> Unit
         }
@@ -173,7 +174,8 @@ class QuestionPlayback(
     private fun EngineTransition.feedback(verdict: Verdict): AnswerFeedback {
         // Judging clears the Answering Player, including when a wrong answer ends the question.
         val player = checkNotNull(previousState.answeringPlayerId?.let(previousState::findPlayer))
-        return AnswerFeedback(state.revision, player.name, verdict)
+        val choice = state.answerAttempt?.optionId?.let { state.optionText(it) }
+        return AnswerFeedback(state.revision, player.name, verdict, choice)
     }
 
     /** A player at ([generation], [index]) finished, failed, or could not start. Stale and duplicate reports are ignored. */
@@ -226,7 +228,7 @@ class QuestionPlayback(
                 after(REVEAL_DELAY_MS, QuestionRevealed)
             }
             GamePhase.ShowingQuestion -> {
-                answerTimer.stop()
+                answerTimer?.stop()
                 if (previousPhase == GamePhase.RevealingQuestion) {
                     startQueue(state.currentQuestion?.contents.orEmpty())
                     mediaHold = queueSize > 0
@@ -237,7 +239,11 @@ class QuestionPlayback(
             }
             GamePhase.PlayerAnswering -> {
                 questionTimer.stop()
-                if (!state.isTimerPaused) answerTimer.start(state.answerTimerRemaining)
+                startAnswerTimer()
+            }
+            GamePhase.ShowingRejectedOption -> {
+                stopTimers()
+                after(REJECTED_OPTION_MS, RejectedOptionShown(checkNotNull(state.answerAttempt).id))
             }
             GamePhase.ShowingAnswer -> {
                 stopTimers()
@@ -285,6 +291,18 @@ class QuestionPlayback(
         }
     }
 
+    private fun startAnswerTimer() {
+        val attempt = checkNotNull(state.answerAttempt)
+        if (state.isTimerPaused) return
+        answerTimer?.stop()
+        answerTimer = GameTimer(
+            onTick = { engine.process(AnswerTimerTick(attempt.id)) },
+            onExpired = { engine.process(AnswerTimerExpired(attempt.id)) },
+            scope = scope,
+            name = "answer-timer",
+        ).also { it.start(state.answerTimerRemaining) }
+    }
+
     private fun startQuestionTimerIfDue(offsetSeconds: Int) {
         if (phase != GamePhase.ShowingQuestion || state.isTimerPaused || mediaHold || state.timerRemaining <= 0) return
         questionTimer.start(state.timerRemaining, offsetSeconds)
@@ -294,7 +312,7 @@ class QuestionPlayback(
         finalClock?.cancel()
         finalClock = null
         questionTimer.stop()
-        answerTimer.stop()
+        answerTimer?.stop()
     }
 
     /** The engine rejects [event] if the phase moved on meanwhile; entering a new phase also cancels this. */

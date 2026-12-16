@@ -40,7 +40,9 @@ internal fun GameState.finalPanel(): Panel? {
         )
         GamePhase.FinalReview -> Panel.FinalReview(
             player = findPlayer(f.reviewing)!!.name,
-            answer = if (f.stage == ReviewStage.Name) null else f.answers.getValue(f.reviewing).text.ifBlank { "No answer" },
+            answer = if (f.stage == ReviewStage.Name) null else f.answers.getValue(f.reviewing).let {
+                it.optionId?.let(::optionText) ?: it.text.ifBlank { "No answer" }
+            },
             stake = if (f.stage == ReviewStage.Outcome) f.stakes.getValue(f.reviewing) else null,
             scoreChange = f.scoreChange.takeIf { f.stage == ReviewStage.Outcome },
         )

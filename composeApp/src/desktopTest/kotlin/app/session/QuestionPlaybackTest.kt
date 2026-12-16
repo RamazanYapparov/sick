@@ -13,6 +13,10 @@ import com.sick.event.QuestionSelected
 import com.sick.event.ResumeTimer
 import com.sick.event.SelectActivePlayer
 import com.sick.event.StartGame
+import com.sick.event.SubmitOption
+import app.state.HostControls
+import app.state.Panel
+import app.state.audienceViews
 import com.sick.model.Answer
 import com.sick.model.Content
 import com.sick.model.Package
@@ -36,6 +40,45 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class QuestionPlaybackTest {
+
+    @Test
+    fun `an option stops the answer clock and a rejection holds the Buzz Window for two seconds`() = runTest {
+        val q = question(audio("a")).copy(answer = Answer.Select(listOf(
+            Answer.Select.Option("A", "Cat", false), Answer.Select.Option("B", "Dog", true),
+        )))
+        val game = Game(this, q)
+        val engine = game.engine
+        fun views() = audienceViews(engine.state, engine.phase, game.playback.view, "", false)
+        game.reveal()
+        val (alice, bob) = game.players
+        engine.process(PlayerBuzzed(alice))
+        advanceSeconds(19)
+        val controls = views().host.controls as HostControls.Answering
+        assertFalse(controls.canJudge)
+        assertEquals(1, controls.timer.seconds)
+        assertNull(views().sharedDisplay.feedback)
+        assertNull((views().sharedDisplay.panel as Panel.Question).rejectedOptionId)
+        engine.process(SubmitOption(alice, q.id, engine.state.answerAttempt!!.id, 0))
+        assertEquals(GamePhase.ShowingRejectedOption, engine.phase)
+        assertEquals(-100, engine.state.findPlayer(alice)!!.score)
+        assertEquals(Verdict.Wrong, views().sharedDisplay.feedback?.verdict)
+        assertNull((views().sharedDisplay.panel as Panel.Question).timer)
+        assertEquals("A · Cat", views().sharedDisplay.feedback?.choice)
+        assertEquals(0, (views().sharedDisplay.panel as Panel.Question).rejectedOptionId)
+        assertTrue((views().sharedDisplay.panel as Panel.Question).options!!.none { it.correct })
+        assertTrue(game.playback.view.media!!.paused)
+        advanceTimeBy(1999)
+        assertTrue(engine.process(PlayerBuzzed(bob)).isLeft())
+        advanceTimeBy(1)
+        runCurrent()
+        assertNull(views().sharedDisplay.feedback)
+        assertFalse(game.playback.view.media!!.paused)
+        assertTrue(engine.process(PlayerBuzzed(bob)).isRight())
+        assertFalse((views().host.controls as HostControls.Answering).canJudge)
+        assertNull((views().sharedDisplay.panel as Panel.Question).rejectedOptionId)
+        advanceSeconds(20)
+        assertEquals(Verdict.TimedOut, views().host.feedback?.verdict)
+    }
 
     @Test
     fun `the answer timer gives the last player timeout feedback without delaying the answer`() = runTest {

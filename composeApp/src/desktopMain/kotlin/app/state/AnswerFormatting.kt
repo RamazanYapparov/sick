@@ -1,6 +1,7 @@
 package app.state
 
 import com.sick.model.Answer
+import com.sick.model.GameState
 import java.util.Locale
 
 /** The answer in words for the host. */
@@ -21,3 +22,8 @@ fun Answer.hostSummary(): List<String> = when (this) {
 
 private fun Answer.Point.coordinatesLabel(): String =
     "x=%.2f, y=%.2f, radius %.2f".format(Locale.ROOT, x, y, deviation)
+
+internal fun GameState.optionText(id: Int): String {
+    val option = (checkNotNull(currentQuestion).answer as Answer.Select).options[id]
+    return "${option.name} · ${option.answer}"
+}

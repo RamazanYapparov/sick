@@ -166,6 +166,68 @@ class MobileSelectionIntegrationTest {
         }
     }
 
+    @Test fun `two phones submit options after Host Pick and in a final through the desktop controller`() {
+        fun round(type: String) = """<round name="Round" type="$type"><themes>
+            <theme name="T"><questions><question price="100"><params>
+              <param name="question"><item>Pick one</item></param>
+              <param name="answerType">select</param><param name="answerOptions">
+                <param name="A"><item>Кот</item></param><param name="B"><item>Кит</item></param>
+              </param></params><right><answer>Кит</answer></right>
+            </question></questions></theme></themes></round>"""
+        val xml = """<package name="Options" version="5"><rounds>${round("simple")}${round("final")}</rounds></package>"""
+        withGame(xml) { controller, join, phone ->
+            val aliceId = join("Alice")
+            val alice = phone(aliceId)
+            val bob = phone(join("Bob"))
+            fun views() = edt { controller.uiState }
+            fun awaitHost(phase: String) {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6)
+                while (views().host.phaseName != phase && System.nanoTime() < deadline) Thread.sleep(20)
+                assertEquals(phase, views().host.phaseName)
+            }
+
+            edt { controller.startGame() }
+            val id = java.util.UUID.fromString(aliceId)
+            edt { controller.selectActivePlayer(id) }
+            edt { controller.selectQuestion(controller.uiState.host.board!!.themes.single().questions.single().id) }
+            awaitHost("ShowingQuestion")
+            edt { controller.chooseAnsweringPlayer(id) }
+            assertFalse(assertIs<HostControls.Answering>(views().host.controls).canJudge)
+            alice.submitOption(0)
+            assertEquals(Verdict.Wrong, views().sharedDisplay.feedback!!.verdict)
+            assertEquals("A · Кот", views().sharedDisplay.feedback!!.choice)
+            awaitHost("ShowingQuestion")
+            assertNull(views().sharedDisplay.feedback)
+            bob.send(mapOf("type" to "buzz", "requestId" to 1))
+            assertEquals("accepted", bob.await("result")["outcome"].asText())
+            // A snapshot may arrive before the Buzz result. Re-identify to recover the current attempt.
+            val bobAgain = phone(join("Bob"))
+            bobAgain.submitOption(1)
+            assertEquals(Verdict.Correct, views().sharedDisplay.feedback!!.verdict)
+            assertEquals("B · Кит", views().sharedDisplay.feedback!!.choice)
+            edt { controller.showAnswer() }
+            edt { controller.nextRound() }
+            bobAgain.finalCommand("confirmStake", bobAgain.awaitPhase("FinalBetting"), mapOf("amount" to 50))
+            alice.submitOption(1)
+            bobAgain.submitOption(0)
+            for ((name, choice) in listOf("Alice" to "B · Кит", "Bob" to "A · Кот")) {
+                assertEquals(Panel.FinalReview(name, null, null, null), views().sharedDisplay.panel)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                fun controls() = assertIs<HostControls.Final>(views().host.controls)
+                while ((views().sharedDisplay.panel as Panel.FinalReview).scoreChange == null &&
+                    System.nanoTime() < deadline) Thread.sleep(20)
+                val stake = if (name == "Alice") 1 else 50
+                val delta = if (name == "Alice") stake else -stake
+                assertEquals(Panel.FinalReview(name, choice, stake, delta), views().sharedDisplay.panel)
+                assertNull(controls().judgment)
+                val next = controls().actions.single().event
+                edt { controller.finalAction(next) }
+            }
+            assertIs<Panel.Answer>(views().sharedDisplay.panel)
+            assertEquals(listOf(-99, 50), views().host.players.map { it.score })
+        }
+    }
+
     private fun withGame(xml: String, play: (DesktopSessionController, (String) -> String, (String) -> Phone) -> Unit) {
         val directory = Files.createTempDirectory("mobile-selection-test")
         val pack = directory.resolve("pack.siq")
@@ -232,6 +294,22 @@ class MobileSelectionIntegrationTest {
             while (true) {
                 val view = await("state")["view"]
                 if (view["phase"].asText() == phase && !view["finalRound"]["locked"].asBoolean()) return view["finalRound"]
+            }
+        }
+        fun submitOption(id: Int) {
+            while (true) {
+                val view = await("state")["view"]
+                val choice = view["choice"]
+                if (choice.isNull || choice["locked"].asBoolean()) continue
+                assertEquals(listOf("Кот", "Кит"), choice["options"].map { it["text"].asText() })
+                val turn = if (choice["attemptId"].isNull) {
+                    val round = view["finalRound"]
+                    mapOf("step" to round["step"].asText(), "version" to round["version"].asInt() + 1)
+                } else mapOf("attemptId" to choice["attemptId"].asText())
+                send(mapOf("type" to "submit", "requestId" to ++requestId, "optionId" to id,
+                    "questionId" to choice["questionId"].asText()) + turn)
+                assertEquals("accepted", await("result")["outcome"].asText())
+                return
             }
         }
         fun finalCommand(type: String, final: JsonNode, fields: Map<String, Any>) {

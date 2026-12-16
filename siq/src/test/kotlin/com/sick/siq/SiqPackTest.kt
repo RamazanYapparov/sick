@@ -153,6 +153,39 @@ class SiqPackTest {
     }
 
     @Test
+    fun `select matches labels and displayed text in order including repeated and alternative answers`() {
+        val params = """<param name="answerType">select</param>
+            <param name="answerOptions">
+              <param name="Б"><item>Кит</item></param>
+              <param name="А"><item>Кит</item></param>
+              <param name="В"><item>Дельфин</item></param>
+              <param name="Г"><item>Акула</item></param>
+            </param>"""
+        val pack = open(
+            question(100, text("Q"), "А", params = params),
+            question(200, text("Q"), "Кит</answer><answer>В", params = params),
+        )
+        val (label, mixed) = pack.questions().map { assertIs<Answer.Select>(it.answer).options }
+        assertEquals(listOf("Б", "А", "В", "Г"), label.map { it.name })
+        assertEquals(listOf("Кит", "Кит", "Дельфин", "Акула"), label.map { it.answer })
+        assertEquals(listOf(false, true, false, false), label.map { it.correct })
+        assertEquals(listOf(true, true, true, false), mixed.map { it.correct })
+    }
+
+    @Test
+    fun `select with missing or multiple items or no matching key is left out as a whole`() {
+        fun options(items: String, key: String = "A") = question(200, text("Q"), key, params = """
+            <param name="answerType">select</param><param name="answerOptions">
+              <param name="A"><item>OK</item></param><param name="B">$items</param>
+            </param>""")
+        val pack = open(
+            question(100, text("Q")), options(""), options(text("1") + text("2")),
+            options(text("1"), "C"), options(image("secret.png")), options(remoteImage("secret")),
+        )
+        assertEquals(listOf(100), pack.questions().map { it.price })
+    }
+
+    @Test
     fun `final aliases keep only playable original first questions in named themes`() {
         fun theme(name: String, body: String) = """<theme name="$name"><questions>$body</questions></theme>"""
         val fallback = question(999, text("never promote"))

@@ -1,10 +1,34 @@
 package com.sick.server
 
 import com.sick.event.*
+import com.sick.model.Answer
 import com.sick.server.phone.*
 import kotlin.test.*
 
 class PhoneViewTest {
+    @Test fun `wrong option verdict belongs to the submitter and expires when Buzz reopens`() {
+        val engine = phoneEngine(Answer.Select(listOf(
+            Answer.Select.Option("A", "Yes", true), Answer.Select.Option("B", "No", false)
+        )))
+        val (alice, bob) = engine.state.players.map { it.id }
+        engine.choose()
+        engine.process(QuestionSelected(phoneQuestionIds[0]))
+        engine.process(QuestionRevealed)
+        engine.process(PlayerBuzzed(alice))
+        val attempt = engine.state.answerAttempt!!.id
+        engine.process(SubmitOption(alice, phoneQuestionIds[0], attempt, 1))
+        val view = phoneView(engine.snapshot(), alice)!!
+        assertEquals("wrong", view.choice!!.verdict)
+        assertEquals("Wrong", view.status)
+        assertEquals(-100, view.player.score)
+        assertFalse(view.actions.submit)
+        assertNull(phoneView(engine.snapshot(), bob)!!.choice)
+        engine.process(RejectedOptionShown(attempt))
+        assertNull(phoneView(engine.snapshot(), alice)!!.choice)
+        engine.process(PlayerBuzzed(bob))
+        assertNull(phoneView(engine.snapshot(), bob)!!.choice!!.verdict)
+    }
+
     @Test fun `phone views restrict board to Chooser and expose no content in any phase`() {
         val engine = phoneEngine()
         val alice = engine.state.players.first().id

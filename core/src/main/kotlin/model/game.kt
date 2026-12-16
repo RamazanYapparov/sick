@@ -12,7 +12,7 @@ data class GameState(
     val currentRoundIndex: Int = 0,
     val activePlayerId: UUID? = null,
     val currentQuestion: Question<*>? = null,
-    val answeringPlayerId: UUID? = null,
+    val answerAttempt: AnswerAttempt? = null,
     val playedQuestionIds: Set<UUID> = emptySet(),
     val timerSeconds: Int = 30,
     val timerRemaining: Int = 0,
@@ -26,6 +26,11 @@ data class GameState(
     /** Buzzes of the current Buzz Window in arrival order: the Answering Player's first, then Late Buzzes. */
     val buzzes: List<Buzz> = emptyList(),
 ) {
+    val answeringPlayerId: UUID? get() = answerAttempt?.takeIf { it.optionId == null }?.playerId
+
+    val submittedOption: Answer.Select.Option?
+        get() = answerAttempt?.optionId?.let { (checkNotNull(currentQuestion).answer as Answer.Select).options[it] }
+
     val currentRound: Round? get() = pack.rounds.getOrNull(currentRoundIndex)
 
     val isRoundComplete: Boolean
@@ -38,6 +43,14 @@ data class GameState(
     val isGameOver: Boolean get() = currentRoundIndex >= pack.rounds.size
 
     fun findPlayer(id: UUID): Player? = players.find { it.id == id }
+}
+
+/** The winning Buzz or Host Pick. A submitted option stays only for the public reveal. */
+data class AnswerAttempt(val playerId: UUID, val id: UUID = UUID.randomUUID(), val optionId: Int? = null)
+
+internal fun GameState.option(questionId: UUID, optionId: Int): Answer.Select.Option? {
+    val question = currentQuestion?.takeIf { it.id == questionId } ?: return null
+    return (question.answer as? Answer.Select)?.options?.getOrNull(optionId)
 }
 
 /** A Buzz accepted in the current Buzz Window, with its Reaction Time. */

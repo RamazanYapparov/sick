@@ -2,6 +2,8 @@ package com.sick.server
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.sick.event.*
+import com.sick.model.Answer
+import com.sick.model.RoundType
 import com.sick.server.phone.*
 import com.sick.server.routes.installPhoneSocketRoute
 import com.sick.state.GamePhase
@@ -39,6 +41,125 @@ private class PhonePeer(private val socket: WebSocketSession) {
 }
 
 class PhoneSocketTest {
+    private val options = Answer.Select(listOf(
+        Answer.Select.Option("Б", "<кот>", true), Answer.Select.Option("А", "<кот>", false)
+    ))
+
+    private fun assertOptions(view: JsonNode) {
+        val items = view["choice"]["options"]
+        assertEquals(listOf(0, 1), items.map { it["id"].asInt() })
+        assertEquals(listOf("Б", "А"), items.map { it["label"].asText() })
+        assertTrue(items.all { it["text"].asText() == "<кот>" && it.size() == 3 })
+        assertFalse(view.toString().contains("correct"))
+        assertFalse(view.toString().contains("SECRET"))
+        assertFalse(view.toString().contains("optionId"))
+        assertTrue(view["actions"]["submit"].asBoolean())
+    }
+
+    @Test fun `only one tab can submit a regular choice and reconnect recovers a lost result`() = testApplication {
+        val engine = phoneEngine(options)
+        val (alice, bob) = engine.state.players.map { it.id }
+        engine.choose()
+        engine.process(QuestionSelected(phoneQuestionIds[0]))
+        engine.process(QuestionRevealed)
+        application { installPhoneSocketRoute(engine) }
+        val client = createClient { install(WebSockets) }
+        client.webSocket("/ws") {
+            val first = PhonePeer(this)
+            assertTrue(first.identify(alice)["choice"].isNull)
+            engine.process(PlayerBuzzed(alice))
+            val view = first.await("state")["view"]
+            assertOptions(view)
+            val fields = mapOf("questionId" to phoneQuestionIds[0], "attemptId" to view["choice"]["attemptId"].asText(), "optionId" to 0)
+            assertEquals("rejected", first.command("submit", 1, fields + ("optionId" to -1))["outcome"].asText())
+            assertEquals("rejected", first.command("submit", 2, fields + ("attemptId" to UUID.randomUUID()))["outcome"].asText())
+            first.send(fields + mapOf("type" to "submit", "requestId" to 3, "text" to "A"))
+            assertEquals("malformed_message", first.await("result")["reason"].asText())
+            client.webSocket("/ws") {
+                val other = PhonePeer(this)
+                assertTrue(other.identify(bob)["choice"].isNull)
+                assertEquals("rejected", other.command("submit", 1, fields)["outcome"].asText())
+                close()
+            }
+            client.webSocket("/ws") {
+                val tab = PhonePeer(this)
+                assertOptions(tab.identify(alice))
+                engine.process(PauseTimer)
+                assertEquals("paused", tab.command("submit", 1, fields)["reason"].asText())
+                engine.process(ResumeTimer)
+                first.send(fields + mapOf("type" to "submit", "requestId" to 4))
+                tab.await("state") { it["view"]["choice"]["locked"].asBoolean() }
+                assertEquals("rejected", tab.command("submit", 2, fields + ("optionId" to 1))["outcome"].asText())
+                close()
+            }
+            close() // Leave the first result unread.
+        }
+        client.webSocket("/ws") {
+            val view = PhonePeer(this).identify(alice)
+            assertTrue(view["choice"]["locked"].asBoolean())
+            assertTrue(view["choice"]["options"].isEmpty)
+            assertFalse(view["actions"]["submit"].asBoolean())
+            assertFalse(view.toString().contains("optionId"))
+            assertEquals(0, engine.state.answerAttempt!!.optionId)
+            assertEquals("ShowingAnswer", view["phase"].asText())
+            assertEquals("correct", view["choice"]["verdict"].asText())
+            assertEquals("Correct", view["status"].asText())
+            assertEquals(100, view["player"]["score"].asInt())
+            assertNull(phoneView(engine.snapshot(), bob)!!.choice)
+            close()
+        }
+    }
+
+    @Test fun `final options replace text and each phone sees only its own lock`() = testApplication {
+        val engine = phoneEngine(options, RoundType.Final)
+        val (alice, bob) = engine.state.players.map { it.id }
+        engine.process(StartGame)
+        (3 downTo 1).forEach { engine.process(FinalTick(engine.state.finalRound!!.step, it)) }
+        application { installPhoneSocketRoute(engine) }
+        val client = createClient { install(WebSockets) }
+        val turn = mapOf("step" to engine.state.finalRound!!.step, "version" to 1)
+        val fields = turn + mapOf("questionId" to phoneQuestionIds[0], "optionId" to 1)
+        client.webSocket("/ws") {
+            val phone = PhonePeer(this)
+            val view = phone.identify(alice)
+            assertOptions(view)
+            assertTrue(view["finalRound"]["draft"].isNull)
+            assertFalse(view["actions"]["draft"].asBoolean())
+            assertEquals("rejected", phone.command("submit", 1, turn + ("text" to "A"))["outcome"].asText())
+            assertEquals("accepted", phone.command("submit", 2, fields)["outcome"].asText())
+            assertEquals("accepted", phone.command("submit", 2, fields + ("optionId" to 0))["outcome"].asText())
+            val locked = phone.await("state")["view"]
+            assertTrue(locked["choice"]["locked"].asBoolean())
+            assertTrue(locked["choice"]["verdict"].isNull)
+            assertEquals(0, locked["player"]["score"].asInt())
+            assertFalse(locked.toString().contains("optionId"))
+            assertEquals(1, engine.state.finalRound!!.answers.getValue(alice).optionId)
+            close()
+        }
+        client.webSocket("/ws") {
+            val phone = PhonePeer(this)
+            val view = phone.identify(bob)
+            assertOptions(view)
+            assertFalse(view["finalRound"]["locked"].asBoolean())
+            assertEquals("accepted", phone.command("submit", 1, fields + ("optionId" to 0))["outcome"].asText())
+            val review = phone.await("state")["view"]
+            assertEquals("FinalReview", review["phase"].asText())
+            assertTrue(review["choice"].isNull)
+            assertFalse(review.toString().contains("кот"))
+            assertEquals(0, review["player"]["score"].asInt())
+            engine.process(FinalTick(engine.state.finalRound!!.step, 1))
+            val other = phone.await("state")["view"]
+            assertEquals("The host is reviewing answers", other["status"].asText())
+            assertEquals("Wrong", phoneView(engine.snapshot(), alice)!!.status)
+            engine.process(AdvanceReview(engine.state.finalRound!!.step))
+            engine.process(FinalTick(engine.state.finalRound!!.step, 1))
+            val own = phone.await("state") { it["view"]["status"].asText() == "Correct" }["view"]
+            assertTrue(own["choice"].isNull)
+            assertEquals(1, own["player"]["score"].asInt())
+            close()
+        }
+    }
+
     @Test fun `private final actions survive reconnect without leaking drafts or accepting another tab's stale edits`() = testApplication {
         val pack = phoneEngine().state.pack
         val round = pack.rounds.single()

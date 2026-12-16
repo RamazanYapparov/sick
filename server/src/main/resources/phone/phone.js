@@ -124,7 +124,7 @@
 
   function renderFinal() {
     const f = view?.finalRound;
-    if (!f || !connected()) {
+    if (!f || view.choice || !connected()) {
       if (!el('final').hidden) resetFinal();
       return;
     }
@@ -233,6 +233,70 @@
     }
   }
 
+  // The final step rotates on pause. Keep the radios for the same question and round.
+  let choiceDraft = null;
+  const options = el('choice-options'), submitChoice = el('submit-choice');
+
+  function renderChoice() {
+    const choice = connected() && view.choice;
+    el('choice').hidden = !choice;
+    if (!choice) {
+      choiceDraft = null;
+      options.replaceChildren();
+      submitChoice.disabled = true;
+      return;
+    }
+    const key = choice.attemptId ?? (view.finalRound.roundIndex + '/' + choice.questionId);
+    if (choiceDraft?.key !== key) {
+      choiceDraft = { key, optionId: null, submitted: false };
+      options.replaceChildren();
+      for (const option of choice.options) {
+        const row = document.createElement('label');
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'answer-option';
+        radio.value = String(option.id);
+        radio.addEventListener('change', () => {
+          if (radio.checked && !radio.disabled && choiceDraft?.key === key) {
+            choiceDraft.optionId = option.id;
+            renderChoice();
+          }
+        });
+        const label = document.createElement('strong');
+        label.textContent = option.label;
+        const text = document.createElement('span');
+        text.textContent = option.text;
+        row.append(radio, label, text);
+        options.append(row);
+      }
+      options.scrollTop = 0;
+    }
+    const locked = choice.locked || choiceDraft.submitted;
+    const sending = hasPending('submit');
+    const disabled = locked || sending || view.paused || !view.actions.submit;
+    // Another tab might have submitted a different option.
+    if (locked) options.replaceChildren();
+    for (const radio of options.querySelectorAll('input')) radio.disabled = disabled;
+    const status = el('choice-status');
+    status.dataset.verdict = choice.verdict || '';
+    status.textContent = choice.verdict ? view.status : locked ? 'Answer submitted' :
+      sending ? 'Submitting…' : view.paused ? 'Paused' : 'Choose one answer';
+    el('choice-help').textContent = choice.verdict ? '' :
+      locked ? (view.finalRound ? 'Waiting for review' : 'Checking your answer…') :
+      view.finalRound ? 'Only submitted answers count. Your choice stays private until review.' :
+      'You can change your choice until you submit. Scoring is automatic.';
+    submitChoice.hidden = locked;
+    submitChoice.disabled = disabled || choiceDraft.optionId == null;
+  }
+
+  submitChoice.addEventListener('click', () => {
+    if (!connected() || submitChoice.disabled || !view.choice) return;
+    const { questionId, attemptId } = view.choice;
+    const turn = attemptId ? { attemptId } :
+      { step: view.finalRound.step, version: view.finalRound.version + 1 };
+    sendCommand('submit', { ...turn, questionId, optionId: choiceDraft.optionId });
+  });
+
   function render() {
     const online = connected();
     const connection = el('connection');
@@ -247,6 +311,7 @@
       el('score').hidden = false;
     }
     renderFinal();
+    renderChoice();
     const choosing = view?.phase === 'ChoosingQuestion';
     const board = choosing ? view.board : null;
     el('board').hidden = !board;
@@ -254,7 +319,8 @@
     el('choosing').hidden = !chooser;
     if (el('chooser').textContent !== chooser) el('chooser').textContent = chooser;
     // Keep Buzz in place from the reveal through any Late Buzz and reopened Buzz Window.
-    el('question-controls').hidden = !['RevealingQuestion', 'ShowingQuestion', 'PlayerAnswering'].includes(view?.phase);
+    el('question-controls').hidden = !!view?.choice ||
+      !['RevealingQuestion', 'ShowingQuestion', 'PlayerAnswering', 'ShowingRejectedOption'].includes(view?.phase);
     const key = JSON.stringify(board);
     // Keep price nodes and focus when only scores/status/revision change.
     if (key !== boardKey) {
@@ -358,7 +424,9 @@
         if (!command) return;
         clearTimeout(command.timer);
         pending.delete(message.requestId);
-        finalResult(command, message);
+        if (command.choice) {
+          if (command.choice === choiceDraft && message.outcome === 'accepted') choiceDraft.submitted = true;
+        } else finalResult(command, message);
         // A result can arrive before the snapshot that removes this board.
         if (command.type === 'select' && message.outcome === 'accepted') {
           selectedTurn = command.selectionTurn;
@@ -386,7 +454,10 @@
       if (!pending.has(id)) return;
       reconnect(ws, 'No acknowledgement. Command outcome uncertain. Refreshing state…');
     }, 5000);
-    pending.set(id, { type, timer, selectionTurn: fields.selectionTurn, step: fields.step, version: fields.version, finalIndex });
+    pending.set(id, {
+      type, timer, selectionTurn: fields.selectionTurn, step: fields.step, version: fields.version, finalIndex,
+      choice: fields.optionId != null ? choiceDraft : null
+    });
     el('result').textContent = '';
     try { ws.send(JSON.stringify({ type, requestId: id, ...fields })); }
     catch (_) { return reconnect(ws); }

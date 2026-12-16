@@ -46,7 +46,7 @@ The app starts:
 7. The Chooser taps a price on their phone, or the host selects it on the board.
 8. Use the host controls to:
    - choose the answering player manually if needed
-   - mark answers `Correct` or `Wrong`
+   - mark spoken and written answers `Correct` or `Wrong`
    - `Skip Question`
    - adjust scores manually
    - advance to the next round
@@ -66,16 +66,19 @@ stays fixed until the round ends.
    the player's score when betting starts. **All in** fills the field and
    still needs confirmation. Scores of 1 or less and unconfirmed stakes
    automatically get a stake of 1.
-3. After a three-second countdown, type a private answer. For options, type
-   the label or text. For a Point Answer, describe the spot. Players can
-   type during the first media playback. The 45 seconds start after it ends
-   or the host skips it. Replaying media uses answer time.
-4. **Submit and lock answer** commits the current text. Otherwise the last
-   draft saved on the host counts when time runs out or the host closes
-   answers. A blank answer is wrong. Both windows show who has finished.
+3. After a three-second countdown, type a private answer, describe the spot
+   for a Point Answer, or select one Answer Option. Players can answer during
+   the first media playback. The 45 seconds start after it ends or the host
+   skips it. Replaying media uses answer time.
+4. For options, tap **Submit answer** to lock your choice. An unsubmitted
+   choice counts as missing. For text, **Submit and lock answer** commits
+   the current text. Otherwise the last draft saved on the host counts when
+   time runs out or the host closes answers. Both windows show who has
+   finished. Review starts early if everyone submits.
 5. Review starts with the lowest score. Each player's name appears for one
-   second, then their answer appears automatically. Use the same green
-   **x0.5**, **Correct** or **x2** buttons as in regular rounds to award half
+   second, then their answer appears. The game scores an Answer Option at
+   reveal, adding or subtracting the full stake. For written answers, use
+   the **x0.5**, **Correct** or **x2** buttons to award half
    the stake (rounded up), the full stake or twice the stake. **Wrong** costs
    the full stake. Missing answers settle as wrong when revealed. Both
    windows show the original stake and score change after judgment.
@@ -113,11 +116,25 @@ can also select; the first valid selection wins. Accepting an answer transfers
 the Chooser role to the Answering Player.
 
 The phone header shows the player's name, score and connection status. Large
-Buzz and Skip buttons appear as the question is revealed and stay visible while
-a player answers. Players answer regular questions aloud. Question content and Pack answers remain on
-the desktop windows. The host engine decides whether each Buzz or Skip is eligible,
+Buzz and Skip buttons appear as the question is revealed.
+The host engine decides whether each Buzz or Skip is eligible,
 including Late Buzzes while another player answers. Reaction Time is measured
 at the host, as described in [ADR 0001](docs/adr/0001-reaction-time-measured-at-host.md).
+
+For a regular question with Answer Options, the Answering Player gets the
+options after a Buzz or Host Pick. Tap one, change it if needed and tap
+**Submit answer**. Any one of the Pack's accepted options is enough.
+The game immediately adds or subtracts the full price. The result appears
+on the answering phone and both desktop windows. The host cannot judge a
+choice or apply a multiplier. Before submission the host can pause or use
+**Skip Answer** to dismiss the attempt without scoring. If the choice is
+wrong and others can still Buzz, the Shared Display highlights it for two
+seconds before the next Buzz Window opens.
+
+Phones receive only option IDs, labels and text in Shared Display order
+while eligible to choose. The question, media and answer key stay on the
+desktop. A pause preserves the local choice. Reconnecting restores submission
+status or the result during reveal and discards unsubmitted choices.
 
 **Keep screen on during play** is checked by default on the join page. Leave the
 game tab visible. The phone uses the [Screen Wake Lock API](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API)
@@ -136,7 +153,8 @@ same name share one player's eligibility. All phone assets are served locally;
 internet access is unnecessary during play.
 
 Transport, limits, and JSON messages are documented in
-[ADR 0005](docs/adr/0005-reactive-phone-websocket.md) and the
+[ADR 0005](docs/adr/0005-reactive-phone-websocket.md),
+[ADR 0007](docs/adr/0007-phone-answer-options.md) and the
 [phone protocol](docs/phone-protocol.md).
 
 ## SIQ packs
@@ -145,7 +163,7 @@ sick plays `.siq` packs made for [SIGame](https://github.com/VladimirKhil/SI) by
 
 Support for the format is partial. sick supports regular rounds and finals with the following content.
 
-- regular questions: players buzz, answer aloud, and the host judges
+- regular questions: players buzz and answer aloud or submit an automatically scored Answer Option
 - text, image, audio and video content, from the pack or from a URL
 - answers with options (`answerType="select"`) and Point Answers on an image (`answerType="point"`)
 
@@ -157,6 +175,7 @@ The loader skips unsupported content.
 
 - bet (stake) questions, cat-in-the-bag (secret) questions and no-risk questions
 - question types it does not know, and questions whose media file is missing from the pack
+- option questions without a matching key or with anything other than one text item per option
 
 In regular rounds the first Buzz wins on "For all" questions. HTML content is not rendered. A Pack loads if at least one playable round remains.
 

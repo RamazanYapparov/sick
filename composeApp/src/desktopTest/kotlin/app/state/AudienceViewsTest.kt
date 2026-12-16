@@ -402,7 +402,9 @@ class AudienceViewsTest {
         val expected = TimerView(20, paused = false)
         assertEquals(expected, assertIs<Panel.Question>(views.sharedDisplay.panel).timer)
         assertEquals(expected, assertIs<Panel.Question>(views.host.panel).timer)
-        assertEquals(expected, assertIs<HostControls.Answering>(views.host.controls).timer)
+        val controls = assertIs<HostControls.Answering>(views.host.controls)
+        assertTrue(controls.canJudge)
+        assertEquals(expected, controls.timer)
     }
 
     @Test

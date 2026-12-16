@@ -20,12 +20,17 @@ data object QuestionRevealed : GameEvent
 // During question display
 data class PlayerBuzzed(val playerId: UUID) : GameEvent
 data class PlayerSkipped(val playerId: UUID) : GameEvent
+data class SubmitOption(val playerId: UUID, val questionId: UUID, val attemptId: UUID, val optionId: Int) : GameEvent
+data class RejectedOptionShown(val attemptId: UUID) : GameEvent
 data object PauseTimer : GameEvent
 data object ResumeTimer : GameEvent
 data object TimerTick : GameEvent
 data object TimerExpired : GameEvent
-data object AnswerTimerTick : GameEvent
-data object AnswerTimerExpired : GameEvent
+sealed interface AnswerTimerEvent : GameEvent {
+    val attemptId: UUID
+}
+data class AnswerTimerTick(override val attemptId: UUID) : AnswerTimerEvent
+data class AnswerTimerExpired(override val attemptId: UUID) : AnswerTimerEvent
 data object SkipQuestion : GameEvent
 
 // Host judging

@@ -46,7 +46,7 @@ class GameEngineAnswerTimerTest {
         val (engine, alice, _) = engineWithTwoPlayers()
         engine.advanceToPlayerAnswering(alice)
         val before = engine.state.answerTimerRemaining
-        val result = engine.process(AnswerTimerTick)
+        val result = engine.process(AnswerTimerTick(engine.state.answerAttempt!!.id))
         assertTrue(result.isRight())
         assertEquals(before - 1, engine.state.answerTimerRemaining)
         assertEquals(GamePhase.PlayerAnswering, engine.phase)
@@ -58,7 +58,7 @@ class GameEngineAnswerTimerTest {
         engine.advanceToPlayerAnswering(alice)
         engine.process(PauseTimer)
         val before = engine.state.answerTimerRemaining
-        val result = engine.process(AnswerTimerTick)
+        val result = engine.process(AnswerTimerTick(engine.state.answerAttempt!!.id))
         assertTrue(result.isRight())
         assertEquals(before, engine.state.answerTimerRemaining)
         assertTrue(engine.state.isTimerPaused)
@@ -70,7 +70,7 @@ class GameEngineAnswerTimerTest {
         engine.advanceToPlayerAnswering(alice)
         engine.process(PauseTimer)
 
-        val result = engine.process(AnswerTimerExpired)
+        val result = engine.process(AnswerTimerExpired(engine.state.answerAttempt!!.id))
 
         assertIs<GameError.InvalidEvent>(result.leftOrNull())
         assertEquals(GamePhase.PlayerAnswering, engine.phase)
@@ -83,7 +83,7 @@ class GameEngineAnswerTimerTest {
     fun `AnswerTimerRemaining does not go below zero`() {
         val (engine, alice, _) = engineWithTwoPlayers()
         engine.advanceToPlayerAnswering(alice)
-        repeat(engine.state.answerTimerSeconds + 5) { engine.process(AnswerTimerTick) }
+        repeat(engine.state.answerTimerSeconds + 5) { engine.process(AnswerTimerTick(engine.state.answerAttempt!!.id)) }
         assertEquals(0, engine.state.answerTimerRemaining)
     }
 
@@ -95,7 +95,7 @@ class GameEngineAnswerTimerTest {
         engine.process(StartGame)
         engine.advanceToPlayerAnswering(alice)
 
-        val result = engine.process(AnswerTimerExpired)
+        val result = engine.process(AnswerTimerExpired(engine.state.answerAttempt!!.id))
 
         assertTrue(result.isRight())
         assertNotNull(engine.state.currentQuestion)
@@ -109,7 +109,7 @@ class GameEngineAnswerTimerTest {
         val (engine, alice, bob) = engineWithTwoPlayers()
         engine.advanceToPlayerAnswering(alice)
 
-        val result = engine.process(AnswerTimerExpired)
+        val result = engine.process(AnswerTimerExpired(engine.state.answerAttempt!!.id))
 
         assertTrue(result.isRight())
         assertEquals(GamePhase.ShowingQuestion, engine.phase)
@@ -128,7 +128,7 @@ class GameEngineAnswerTimerTest {
         engine.advanceToPlayerAnswering(solo)
         // Solo starts at score 0
         assertEquals(0, solo.score)
-        engine.process(AnswerTimerExpired)
+        engine.process(AnswerTimerExpired(engine.state.answerAttempt!!.id))
         // Allow negative
         assertEquals(-100, engine.state.findPlayer(solo.id)!!.score)
     }
@@ -157,7 +157,7 @@ class GameEngineAnswerTimerTest {
         val (engine, alice, bob) = engineWithTwoPlayers()
         engine.advanceToPlayerAnswering(alice)
         // Drop Alice's answer to 15
-        repeat(5) { engine.process(AnswerTimerTick) }
+        repeat(5) { engine.process(AnswerTimerTick(engine.state.answerAttempt!!.id)) }
         assertEquals(15, engine.state.answerTimerRemaining)
         engine.process(HostRejected)
         // Alice wronged -> ShowingQuestion (bob remains)
@@ -172,11 +172,12 @@ class GameEngineAnswerTimerTest {
     fun `AnswerTimerExpired rejected when no answeringPlayerId set`() {
         val (engine, alice, _) = engineWithTwoPlayers()
         engine.advanceToPlayerAnswering(alice)
+        val stale = AnswerTimerExpired(engine.state.answerAttempt!!.id)
         engine.process(HostAccepted())  // clears answeringPlayerId
         // Now engine is in ShowingAnswer; replay AnswerTimerExpired — should be either
         // accepted (showingAnswer) or rejected (no answering player). Either way, the
         // answer timer state must NOT change in a way that breaks invariants.
-        val result = engine.process(AnswerTimerExpired)
+        val result = engine.process(stale)
         // In ShowingAnswer phase; AnswerTimerExpired is not allowed there by allowlist
         assertTrue(result.isLeft())
         assertIs<GameError.InvalidEvent>(result.leftOrNull()!!)
@@ -190,7 +191,7 @@ class GameEngineAnswerTimerTest {
         engine.process(QuestionSelected(QUESTION_IDS[0][0]))
         engine.process(QuestionRevealed)
         engine.process(PlayerBuzzed(alice.id))
-        repeat(5) { engine.process(AnswerTimerTick) }
+        repeat(5) { engine.process(AnswerTimerTick(engine.state.answerAttempt!!.id)) }
         assertEquals(15, engine.state.answerTimerRemaining)
         // Now move off the question via AnswerShown, then re-select a different question.
         engine.process(HostAccepted())
@@ -204,7 +205,7 @@ class GameEngineAnswerTimerTest {
         val (engine, alice, _) = engineWithTwoPlayers()
         engine.process(SelectActivePlayer(alice.id))
         // Phase is ChoosingQuestion — AnswerTimerExpired not in allowlist
-        val result = engine.process(AnswerTimerExpired)
+        val result = engine.process(AnswerTimerExpired(UUID.randomUUID()))
         assertTrue(result.isLeft())
         assertIs<GameError.InvalidEvent>(result.leftOrNull()!!)
     }
@@ -227,13 +228,13 @@ class GameEngineAnswerTimerTest {
 
         // Bob auto-wrong -> failedBuzz has {Alice}, remaining = Bob, Carol
         engine.process(PlayerBuzzed(engine.state.players[1].id))
-        engine.process(AnswerTimerExpired)
+        engine.process(AnswerTimerExpired(engine.state.answerAttempt!!.id))
         assertEquals(GamePhase.ShowingQuestion, engine.phase)
         assertTrue(engine.state.players[1].id in engine.state.failedBuzzPlayerIds)
 
         // Carol auto-wrong -> all failed
         engine.process(PlayerBuzzed(engine.state.players[2].id))
-        engine.process(AnswerTimerExpired)
+        engine.process(AnswerTimerExpired(engine.state.answerAttempt!!.id))
         assertEquals(GamePhase.ShowingAnswer, engine.phase)
     }
 }

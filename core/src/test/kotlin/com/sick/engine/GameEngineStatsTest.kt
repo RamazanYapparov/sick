@@ -47,7 +47,8 @@ class GameEngineStatsTest {
         val (alice, bob) = engine.state.players.map { it.id }
         play(SelectActivePlayer(alice), QuestionSelected(QUESTION_IDS[0][0]), QuestionRevealed)
         millis = 300
-        play(PlayerBuzzed(alice), AnswerTimerExpired, PlayerBuzzed(bob), HostSkippedAnswer, AnswerShown)
+        play(PlayerBuzzed(alice))
+        play(AnswerTimerExpired(engine.state.answerAttempt!!.id), PlayerBuzzed(bob), HostSkippedAnswer, AnswerShown)
         val (a, b) = engine.state.players
         assertEquals(PlayerStats(wrong = 1, totalReactionMillis = 300), a.stats)
         assertEquals(0, a.stats.accuracyPercent)

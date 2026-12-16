@@ -113,11 +113,20 @@ internal class FinalRound(private val chooseTheme: (List<Int>) -> Int) {
                 ensure(phase == GamePhase.FinalBetting) { invalid() }
                 state.reveal(f)
             }
-            is WriteFinalAnswer -> {
-                ensure(phase == GamePhase.FinalAnswering && event.text.length <= MAX_FINAL_TEXT) { invalid() }
+            is FinalAnswerEvent -> {
+                ensure(phase == GamePhase.FinalAnswering) { invalid() }
                 val previous = f.answers[event.playerId] ?: FinalAnswer()
                 ensure(!previous.locked && event.version == previous.version + 1) { invalid() }
-                val answer = FinalAnswer(event.text, event.version, event.submit)
+                val answer = when (event) {
+                    is SubmitFinalOption -> {
+                        ensure(state.option(event.questionId, event.optionId) != null) { invalid() }
+                        FinalAnswer(version = event.version, locked = true, optionId = event.optionId)
+                    }
+                    is WriteFinalAnswer -> {
+                        ensure(state.currentQuestion?.answer !is Answer.Select && event.text.length <= MAX_FINAL_TEXT) { invalid() }
+                        FinalAnswer(event.text, event.version, event.submit)
+                    }
+                }
                 val updated = f.copy(answers = f.answers + (event.playerId to answer))
                 if (updated.roster.all { updated.answers[it]?.locked == true }) state.review(updated)
                 else state.copy(finalRound = updated)
@@ -138,8 +147,13 @@ internal class FinalRound(private val chooseTheme: (List<Int>) -> Int) {
                     }
                     GamePhase.FinalAnswering -> state.review(f)
                     GamePhase.FinalReview -> {
-                        if (f.answers.getValue(f.reviewing).text.isBlank()) state.settle(f, correct = false)
-                        else state.move(f.copy(stage = ReviewStage.Answer), phase)
+                        val answer = f.answers.getValue(f.reviewing)
+                        val key = state.currentQuestion?.answer
+                        when {
+                            answer.missing -> state.settle(f, correct = false)
+                            key is Answer.Select -> state.settle(f, key.options[checkNotNull(answer.optionId)].correct)
+                            else -> state.move(f.copy(stage = ReviewStage.Answer), phase)
+                        }
                     }
                     GamePhase.ShowingFinalAnswer -> error("Untimed final phase")
                 }

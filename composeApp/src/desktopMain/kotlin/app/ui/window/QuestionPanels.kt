@@ -129,6 +129,7 @@ private fun QuestionPanel(
                 items = panel.items,
                 selectOptions = panel.options,
                 revealCorrect = panel.revealCorrectOption,
+                rejectedOptionId = panel.rejectedOptionId,
                 fitsText = panel.fitsText,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) { shown, size ->
@@ -202,6 +203,7 @@ private fun SelectOptionsList(
     options: List<Answer.Select.Option>,
     bodySize: TextUnit,
     revealCorrect: Boolean,
+    rejectedOptionId: Int? = null,
 ) {
     val sizes = LocalPanelSizes.current
     val effectiveBodySize = if (options.size >= 6) bodySize * 0.9f else bodySize
@@ -209,17 +211,28 @@ private fun SelectOptionsList(
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        options.forEach { option ->
+        options.forEachIndexed { index, option ->
+            val rejected = index == rejectedOptionId
             val highlight = revealCorrect && option.correct
             val confirmed = revealCorrect && !option.correct
-            val rowBg = if (highlight) Palette.PlayerAnswering else Palette.SelectRowBg
+            val rowBg = when {
+                rejected -> Palette.PlayerFailed
+                highlight -> Palette.PlayerAnswering
+                else -> Palette.SelectRowBg
+            }
             val textColor = when {
+                rejected -> Color.White
                 highlight -> Palette.PlayerAnsweringText
                 confirmed -> Palette.ConfirmedText
                 else -> Color.White
             }
-            val letterBg = if (highlight) Palette.PlayerAnswering else Palette.SelectLetterBg
+            val letterBg = when {
+                rejected -> Palette.Error
+                highlight -> Palette.PlayerAnswering
+                else -> Palette.SelectLetterBg
+            }
             val letterColor = when {
+                rejected -> Color.White
                 highlight -> Palette.PlayerAnsweringText
                 confirmed -> Palette.ConfirmedText
                 else -> Palette.AccentGold
@@ -270,6 +283,7 @@ private fun QuestionContent(
     items: List<ShownItem>,
     selectOptions: List<Answer.Select.Option>?,
     revealCorrect: Boolean,
+    rejectedOptionId: Int?,
     fitsText: Boolean,
     modifier: Modifier,
     renderItem: @Composable (ShownItem, TextUnit) -> Unit,
@@ -285,7 +299,7 @@ private fun QuestionContent(
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             items.forEach { if (it.item is QuestionDisplayItem.Text) renderItem(it, size) }
             if (selectOptions != null) {
-                SelectOptionsList(selectOptions, size, revealCorrect)
+                SelectOptionsList(selectOptions, size, revealCorrect, rejectedOptionId)
             }
         }
     }
@@ -328,7 +342,7 @@ private fun QuestionContent(
             media[index] ?: subcompose("text" to index) { renderItem(items[index], fontSize) }
                 .map { it.measure(Constraints(maxWidth = width)) }
         } + listOfNotNull(selectOptions?.let { options ->
-            subcompose("options") { SelectOptionsList(options, fontSize, revealCorrect) }
+            subcompose("options") { SelectOptionsList(options, fontSize, revealCorrect, rejectedOptionId) }
                 .map { it.measure(Constraints(maxWidth = width)) }
         })
 

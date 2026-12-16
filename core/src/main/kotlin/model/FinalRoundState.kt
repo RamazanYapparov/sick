@@ -6,7 +6,14 @@ import java.util.UUID
 
 const val MAX_FINAL_TEXT = 512
 
-data class FinalAnswer(val text: String = "", val version: Long = 0, val locked: Boolean = false)
+data class FinalAnswer(
+    val text: String = "",
+    val version: Long = 0,
+    val locked: Boolean = false,
+    val optionId: Int? = null,
+) {
+    val missing get() = optionId == null && text.isBlank()
+}
 
 enum class ReviewStage { Name, Answer, Outcome }
 

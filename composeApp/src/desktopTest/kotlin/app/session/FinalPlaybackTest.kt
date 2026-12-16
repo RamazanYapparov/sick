@@ -219,6 +219,36 @@ class FinalPlaybackTest {
         assertEquals(0, t.engine.state.players.single().stats.wrong)
     }
 
+    @Test fun `option review automatically settles only the currently revealed choice`() = runTest {
+        val t = table(answer = Answer.Select(listOf(
+            Answer.Select.Option("A", "Cat", false), Answer.Select.Option("B", "Dog", true)
+        )), scores = listOf(0, 0, 0))
+        seconds(3)
+        val q = t.engine.state.currentQuestion!!.id
+        val (alice, bob) = t.f.roster
+        t.send(SubmitFinalOption(t.f.step, alice, 1, q, 1))
+        seconds(10)
+        assertEquals(35, t.f.seconds)
+        assertEquals(QuestionRole.Ready, t.views.sharedDisplay.players.first().role)
+        assertFalse(t.views.toString().contains("B · Dog"))
+        t.send(SubmitFinalOption(t.f.step, bob, 1, q, 0))
+        seconds(35)
+        t.panels.forEach { assertEquals(Panel.FinalReview("P0", null, null, null), it) }
+        assertTrue(t.engine.state.players.all { it.score == 0 })
+        seconds(1)
+        t.panels.forEach { assertEquals(Panel.FinalReview("P0", "B · Dog", 1, 1), it) }
+        assertNull(t.controls.judgment)
+        assertEquals(listOf(1, 0, 0), t.engine.state.players.map { it.score })
+        t.send(AdvanceReview(t.f.step))
+        seconds(1)
+        t.panels.forEach { assertEquals(Panel.FinalReview("P1", "A · Cat", 1, -1), it) }
+        assertNull(t.controls.judgment)
+        t.send(AdvanceReview(t.f.step))
+        seconds(1)
+        t.panels.forEach { assertEquals(Panel.FinalReview("P2", "No answer", 1, -1), it) }
+        assertNull(t.controls.judgment)
+    }
+
     @Test fun `point and correct option stay hidden until after a missing answer settles`() = runTest {
         val point = Answer.Point(image, 0.1, 0.5, 1.0, 0.2)
         val options = Answer.Select(listOf(Answer.Select.Option("A", "Right", true)))

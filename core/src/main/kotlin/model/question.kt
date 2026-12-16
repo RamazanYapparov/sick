@@ -52,6 +52,11 @@ sealed interface Content {
     }
 }
 
+/** Fractions of the displayed image, measured from the top left. */
+data class ImagePoint(val x: Double, val y: Double) {
+    val valid get() = x in 0.0..1.0 && y in 0.0..1.0
+}
+
 sealed interface Answer {
 
     data class Simple(

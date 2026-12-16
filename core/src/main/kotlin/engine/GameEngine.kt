@@ -140,6 +140,7 @@ class GameEngine(
             GamePhase.PlayerAnswering -> setOf(
                 PlayerBuzzed::class,
                 SubmitOption::class,
+                SubmitPoint::class,
                 HostAccepted::class,
                 HostRejected::class,
                 HostSkippedAnswer::class,
@@ -160,7 +161,9 @@ class GameEngine(
         }
 
         return when (event) {
-            is PauseTimer -> if (_state.isTimerPaused) GameError.InvalidEvent(event, _phase) else null
+            is PauseTimer -> if (_state.isTimerPaused || _state.answerAttempt?.point != null) {
+                GameError.InvalidEvent(event, _phase)
+            } else null
             is ResumeTimer -> if (!_state.isTimerPaused) GameError.InvalidEvent(event, _phase) else null
             is PlayerBuzzed, is PlayerSkipped -> if (_state.isTimerPaused) GameError.InvalidEvent(event, _phase) else null
             is HostAccepted, HostRejected -> if (_state.currentQuestion?.answer is Answer.Select) {
@@ -169,7 +172,7 @@ class GameEngine(
             // Playback runs on the EDT and may not have seen a phone submission yet.
             is AnswerTimerEvent -> {
                 val attempt = _state.answerAttempt
-                if (attempt == null || attempt.id != event.attemptId ||
+                if (attempt == null || attempt.id != event.attemptId || attempt.point != null ||
                     (event is AnswerTimerExpired && _state.isTimerPaused)
                 ) GameError.InvalidEvent(event, _phase) else null
             }
@@ -251,6 +254,13 @@ class GameEngine(
                 }
             }
 
+            is SubmitPoint -> {
+                val attempt = ensureNotNull(_state.answerAttempt) { GameError.InvalidEvent(event, _phase) }
+                ensure(!_state.isTimerPaused && attempt.point == null && attempt.playerId == event.playerId &&
+                    attempt.id == event.attemptId && _state.acceptsPoint(event.questionId, event.point)
+                ) { GameError.InvalidEvent(event, _phase) }
+                _state.copy(answerAttempt = attempt.copy(point = event.point))
+            }
             is SubmitOption -> {
                 val attempt = ensureNotNull(_state.answerAttempt) { GameError.InvalidEvent(event, _phase) }
                 ensure(!_state.isTimerPaused && event.playerId == _state.answeringPlayerId &&
@@ -449,7 +459,7 @@ class GameEngine(
         // Phase-preserving events: every arm keeps the FSM in `_phase`.
         is PauseTimer, is ResumeTimer,
         is PlayerJoined, is PlayerRenamed,
-        is TimerTick, is AdjustPlayerScore, is AnswerTimerTick -> _phase
+        is TimerTick, is AdjustPlayerScore, is AnswerTimerTick, is SubmitPoint -> _phase
     }
 
     private fun nextFailurePhase(oldState: GameState, playerId: UUID?): GamePhase {

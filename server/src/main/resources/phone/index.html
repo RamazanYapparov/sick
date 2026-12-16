@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SICK Buzzer</title>
   <link rel="stylesheet" href="/phone.css">
+  <script src="/point.js" defer></script>
   <script src="/phone.js" defer></script>
 </head>
 <body>
@@ -46,7 +47,7 @@
         <button id="confirm-stake" type="button">Confirm stake</button>
       </div>
       <div id="answering" hidden>
-        <label for="final-text">Type your answer or describe the spot.</label>
+        <label for="final-text">Type your answer.</label>
         <textarea id="final-text" rows="4" maxlength="512" autocomplete="off" spellcheck="false"></textarea>
         <p id="save-status" role="status"></p>
         <p>When time runs out or the host closes answers, your last saved draft is submitted automatically. A blank draft counts as no answer.</p>
@@ -58,6 +59,20 @@
       <div id="choice-options" role="radiogroup" aria-labelledby="choice-status"></div>
       <p id="choice-help"></p>
       <button id="submit-choice" type="button">Submit answer</button>
+    </section>
+    <section id="point" hidden>
+      <h2 id="point-status" role="status"></h2>
+      <div id="point-stage" hidden>
+        <div id="point-layer"><span id="point-marker" hidden></span></div>
+      </div>
+      <p id="point-help"></p>
+      <div id="point-zoom" hidden>
+        <button type="button" id="point-minus" aria-label="Zoom out">−</button>
+        <button type="button" id="point-fit">Fit</button>
+        <button type="button" id="point-plus" aria-label="Zoom in">+</button>
+      </div>
+      <button type="button" id="submit-point" hidden>Submit point</button>
+      <button type="button" id="point-retry" hidden>Retry loading image</button>
     </section>
     <section id="board" aria-label="Choose a question" hidden></section>
     <div id="question-controls" hidden>

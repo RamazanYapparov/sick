@@ -118,12 +118,16 @@ internal class FinalRound(private val chooseTheme: (List<Int>) -> Int) {
                 val previous = f.answers[event.playerId] ?: FinalAnswer()
                 ensure(!previous.locked && event.version == previous.version + 1) { invalid() }
                 val answer = when (event) {
+                    is SubmitFinalPoint -> {
+                        ensure(state.acceptsPoint(event.questionId, event.point)) { invalid() }
+                        FinalAnswer(version = event.version, locked = true, point = event.point)
+                    }
                     is SubmitFinalOption -> {
                         ensure(state.option(event.questionId, event.optionId) != null) { invalid() }
                         FinalAnswer(version = event.version, locked = true, optionId = event.optionId)
                     }
                     is WriteFinalAnswer -> {
-                        ensure(state.currentQuestion?.answer !is Answer.Select && event.text.length <= MAX_FINAL_TEXT) { invalid() }
+                        ensure(state.currentQuestion?.answer is Answer.Simple && event.text.length <= MAX_FINAL_TEXT) { invalid() }
                         FinalAnswer(event.text, event.version, event.submit)
                     }
                 }

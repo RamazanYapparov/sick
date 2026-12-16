@@ -46,7 +46,15 @@ data class GameState(
 }
 
 /** The winning Buzz or Host Pick. A submitted option stays only for the public reveal. */
-data class AnswerAttempt(val playerId: UUID, val id: UUID = UUID.randomUUID(), val optionId: Int? = null)
+data class AnswerAttempt(
+    val playerId: UUID,
+    val id: UUID = UUID.randomUUID(),
+    val optionId: Int? = null,
+    val point: ImagePoint? = null,
+)
+
+internal fun GameState.acceptsPoint(questionId: UUID, point: ImagePoint): Boolean =
+    currentQuestion?.id == questionId && currentQuestion.answer is Answer.Point && point.valid
 
 internal fun GameState.option(questionId: UUID, optionId: Int): Answer.Select.Option? {
     val question = currentQuestion?.takeIf { it.id == questionId } ?: return null

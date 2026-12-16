@@ -14,6 +14,8 @@ import com.sick.event.ResumeTimer
 import com.sick.event.SelectActivePlayer
 import com.sick.event.StartGame
 import com.sick.event.SubmitOption
+import com.sick.event.SubmitPoint
+import com.sick.model.ImagePoint
 import app.state.HostControls
 import app.state.Panel
 import app.state.audienceViews
@@ -42,6 +44,37 @@ import kotlin.test.assertTrue
 class QuestionPlaybackTest {
 
     @Test
+    fun `a submitted point stops the clock and is visible only to the host until judgment`() = runTest {
+        val image = Content.Media(Content.Type.Image, Content.Media.Source.Local(java.nio.file.Path.of("map.png")))
+        val target = Answer.Point(image, 0.5, 0.5, 1.0, 0.1)
+        val q = question(image, image).copy(answer = target)
+        val game = Game(this, q)
+        val engine = game.engine
+        fun views() = audienceViews(engine.state, engine.phase, game.playback.view, "", false)
+        game.reveal()
+        val (a, b) = game.players
+        engine.process(PlayerBuzzed(a))
+        advanceSeconds(19)
+        val point = ImagePoint(0.1, 0.9)
+        engine.process(SubmitPoint(a, q.id, engine.state.answerAttempt!!.id, point))
+        advanceSeconds(30)
+        assertEquals(GamePhase.PlayerAnswering, engine.phase)
+        assertNull((views().host.controls as HostControls.Answering).timer)
+        val host = views().host.panel as Panel.Question
+        assertEquals(listOf(point, null), host.items.map { it.submittedPoint })
+        assertEquals(target, host.items.first().point)
+        val room = views().sharedDisplay.panel as Panel.Question
+        assertNull(room.timer)
+        assertTrue(room.items.all { it.point == null && it.submittedPoint == null })
+        engine.process(HostRejected)
+        engine.process(PlayerBuzzed(b))
+        assertTrue((views().host.panel as Panel.Question).items.all { it.submittedPoint == null })
+        advanceSeconds(20)
+        assertEquals(Verdict.TimedOut, views().sharedDisplay.feedback?.verdict)
+        assertEquals(target, (views().sharedDisplay.panel as Panel.Answer).items.single().point)
+    }
+
+    @Test
     fun `an option stops the answer clock and a rejection holds the Buzz Window for two seconds`() = runTest {
         val q = question(audio("a")).copy(answer = Answer.Select(listOf(
             Answer.Select.Option("A", "Cat", false), Answer.Select.Option("B", "Dog", true),
@@ -55,7 +88,7 @@ class QuestionPlaybackTest {
         advanceSeconds(19)
         val controls = views().host.controls as HostControls.Answering
         assertFalse(controls.canJudge)
-        assertEquals(1, controls.timer.seconds)
+        assertEquals(1, assertNotNull(controls.timer).seconds)
         assertNull(views().sharedDisplay.feedback)
         assertNull((views().sharedDisplay.panel as Panel.Question).rejectedOptionId)
         engine.process(SubmitOption(alice, q.id, engine.state.answerAttempt!!.id, 0))

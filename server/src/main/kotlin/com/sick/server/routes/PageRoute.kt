@@ -10,6 +10,7 @@ import io.ktor.server.routing.routing
 fun Application.installPageRoute() {
     val resources = mapOf(
         "/" to ("index.html" to ContentType.Text.Html),
+        "/point.js" to ("point.js" to ContentType.Application.JavaScript),
         "/phone.js" to ("phone.js" to ContentType.Application.JavaScript),
         "/phone.css" to ("phone.css" to ContentType.Text.CSS),
     )

@@ -4,6 +4,7 @@ import app.session.AnswerFeedback
 import app.session.MediaSlot
 import app.session.PlaybackView
 import com.sick.model.GameState
+import com.sick.model.ImagePoint
 import com.sick.model.PlayerStats
 import com.sick.model.Question
 import com.sick.model.RoundType
@@ -62,6 +63,7 @@ sealed interface Panel {
         val answer: String?,
         val stake: Int?,
         val scoreChange: Int?,
+        val image: ShownItem? = null,
     ) : Panel
 
     data class FinalStandings(val rows: List<Standing>) : Panel
@@ -105,6 +107,8 @@ data class ShownItem(
     val media: MediaSlot? = null,
     /** Point Answer to mark on this image. */
     val point: PackAnswer.Point? = null,
+    val submittedPoint: ImagePoint? = null,
+    val picture: PointPicture? = null,
 )
 
 /** The running timer: the question timer in ShowingQuestion, the answer timer in PlayerAnswering. */
@@ -165,7 +169,7 @@ sealed interface HostControls {
         val canPick: Boolean,
     ) : HostControls
 
-    data class Answering(val playerName: String, val timer: TimerView, val canJudge: Boolean) : HostControls
+    data class Answering(val playerName: String, val timer: TimerView?, val canJudge: Boolean) : HostControls
 
     data object ShowingRejectedOption : HostControls
 
@@ -198,35 +202,40 @@ fun audienceViews(
     playback: PlaybackView,
     joinUrl: String,
     showCompleted: Boolean,
+    pointPicture: PointPicture? = null,
 ): AudienceViews {
     val hasPack = state.pack.rounds.isNotEmpty()
     val packName = if (hasPack) state.pack.name else "No pack loaded"
     val board by lazy(LazyThreadSafetyMode.NONE) { boardView(state, showCompleted) }
-    val finalPanel = state.finalPanel()
     val question = state.currentQuestion
     // The host can linger on RoundEnd before confirming the end of the game.
     val showResults = phase == GamePhase.GameOver || (phase == GamePhase.RoundEnd && state.onLastRound)
     val standings = if (showResults) finalStandings(state) else null
     val players = playerViews(state, showResults)
 
-    fun panelFor(host: Boolean): Panel? = question?.let {
-        questionPanel(state, phase, it, playback, host)
+    fun panelFor(host: Boolean): Panel? = state.finalPanel(host, pointPicture) ?: question?.let {
+        questionPanel(state, phase, it, playback, host, pointPicture)
     }
 
-    val hostPanel = standings ?: finalPanel ?: panelFor(host = true) ?: Panel.Empty
-    val sharedDisplayPanel = standings ?: finalPanel ?: panelFor(host = false) ?: when {
+    val hostPanel = standings ?: panelFor(host = true) ?: Panel.Empty
+    val sharedDisplayPanel = standings ?: panelFor(host = false) ?: when {
         !hasPack -> Panel.NoPack
         phase == GamePhase.Lobby -> Panel.Lobby(packName, joinUrl)
         phase == GamePhase.RoundEnd && state.currentRound?.type == RoundType.Final -> Panel.FinalSetup("Round complete", emptyList(), null)
         else -> Panel.Board(board)
     }
 
+    val suggestion = when (hostPanel) {
+        is Panel.Question -> hostPanel.items.firstNotNullOfOrNull { it.suggestion() }
+        is Panel.FinalReview -> hostPanel.image?.suggestion()
+        else -> null
+    }
     return AudienceViews(
         host = HostView(
             packName = packName,
             phaseName = phase.name,
             board = if (phase == GamePhase.ChoosingQuestion) board else null,
-            answerSummary = question?.answer?.hostSummary(),
+            answerSummary = question?.answer?.hostSummary()?.plus(listOfNotNull(suggestion)),
             answerImages = if (hostPanel is Panel.Answer) emptyList() else {
                 (question?.answer as? PackAnswer.Simple)?.contents.orEmpty()
                     .mapNotNull { it.toDisplayItem() as? QuestionDisplayItem.Image }
@@ -284,6 +293,7 @@ private fun questionPanel(
     question: Question<*>,
     playback: PlaybackView,
     host: Boolean,
+    picture: PointPicture?,
 ): Panel {
     val theme = state.currentRound?.themes
         ?.firstOrNull { theme -> theme.questions.any { it.id == question.id } }
@@ -296,7 +306,7 @@ private fun questionPanel(
             items = when (val answer = question.answer) {
                 is PackAnswer.Simple -> items.shown(playback.media)
                 is PackAnswer.Select -> emptyList()
-                is PackAnswer.Point -> listOf(ShownItem(answer.image.toDisplayItem(), point = answer))
+                is PackAnswer.Point -> listOf(ShownItem(answer.image.toDisplayItem(), point = answer, picture = picture))
             },
             wrongAnswers = (question.answer as? PackAnswer.Simple)?.wrong?.takeIf { host }.orEmpty(),
             ownsSound = !host,
@@ -307,7 +317,7 @@ private fun questionPanel(
             Panel.Question(
                 theme = theme,
                 price = question.price.takeUnless { phase == GamePhase.FinalAnswering },
-                items = items.shown(playback.media, point),
+                items = items.shown(playback.media, point, state.answerAttempt?.point.takeIf { host }, picture),
                 options = (question.answer as? PackAnswer.Select)?.options?.map {
                     if (host) it else it.copy(correct = false)
                 },
@@ -325,8 +335,10 @@ private fun questionPanel(
 private fun List<QuestionDisplayItem>.shown(
     media: MediaSlot?,
     point: PackAnswer.Point? = null,
+    submittedPoint: ImagePoint? = null,
+    picture: PointPicture? = null,
 ): List<ShownItem> {
-    val pointAt = if (point != null) indexOfFirst { it is QuestionDisplayItem.Image } else -1
+    val pointAt = if (point != null || picture != null) indexOfFirst { it is QuestionDisplayItem.Image } else -1
     var mediaIndex = 0
     return mapIndexed { index, item ->
         val slot = if (item.isPlayable()) {
@@ -335,7 +347,7 @@ private fun List<QuestionDisplayItem>.shown(
         } else {
             null
         }
-        ShownItem(item, slot, point.takeIf { index == pointAt })
+        if (index == pointAt) ShownItem(item, slot, point, submittedPoint, picture) else ShownItem(item, slot)
     }
 }
 
@@ -348,7 +360,8 @@ private fun timerView(state: GameState, phase: GamePhase): TimerView? = when (ph
 
 private fun questionTimer(state: GameState) = TimerView(state.timerRemaining, state.isTimerPaused)
 
-private fun answerTimer(state: GameState) = TimerView(state.answerTimerRemaining, state.isTimerPaused)
+private fun answerTimer(state: GameState) =
+    if (state.answerAttempt?.point == null) TimerView(state.answerTimerRemaining, state.isTimerPaused) else null
 
 private fun playerViews(state: GameState, showResults: Boolean): List<PlayerView> {
     val ready = state.finalReady()

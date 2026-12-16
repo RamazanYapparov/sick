@@ -3,6 +3,7 @@ package app.ui.window
 import app.session.MediaSlot
 import app.state.AudioPlaybackState
 import app.state.Panel
+import app.state.PointGeometry
 import app.state.QuestionDisplayItem
 import app.state.ShownItem
 import app.state.TimerView
@@ -36,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
@@ -381,16 +381,7 @@ private fun RenderShownItem(
                 color = Color.White,
             )
         is QuestionDisplayItem.Image -> {
-            val bitmap = remember(item) { item.loadBitmap().getOrNull() }
-            if (bitmap != null) {
-                ImageItem(bitmap, shown.point)
-            } else {
-                val message = when (item) {
-                    is QuestionDisplayItem.LocalImage -> "Image not found: ${item.absolutePath}"
-                    is QuestionDisplayItem.RemoteImage -> "Image unavailable: ${item.url}"
-                }
-                Text(message, color = Color.Red, fontSize = bodySize)
-            }
+            ShownImage(shown, bodySize)
         }
         is QuestionDisplayItem.LocalVideo -> MediaItem(shown.media, onMediaEnded) { paused, onFinished ->
             val uri = remember(item.absolutePath) { normalizeMediaUri(item.absolutePath) }
@@ -453,7 +444,21 @@ private fun AudioItem(
 }
 
 @Composable
-private fun ImageItem(bitmap: ImageBitmap, point: Answer.Point?) {
+internal fun ShownImage(shown: ShownItem, bodySize: TextUnit) {
+    val item = shown.item as QuestionDisplayItem.Image
+    val bitmap = if (shown.picture != null) shown.picture.bitmap else remember(item) { item.loadBitmap().getOrNull() }
+    if (bitmap == null) {
+        if (shown.picture?.loading == true) {
+            Text("Loading image…", color = Color.White, fontSize = bodySize)
+        } else {
+            val message = when (item) {
+                is QuestionDisplayItem.LocalImage -> "Image not found: ${item.absolutePath}"
+                is QuestionDisplayItem.RemoteImage -> "Image unavailable: ${item.url}"
+            }
+            Text(message, color = Color.Red, fontSize = bodySize)
+        }
+        return
+    }
     Image(
         bitmap = bitmap,
         contentDescription = null,
@@ -462,9 +467,9 @@ private fun ImageItem(bitmap: ImageBitmap, point: Answer.Point?) {
         // bounds while maintaining aspect ratio, so the entire
         // image is always visible (letterboxed if needed).
         modifier = Modifier.fillMaxWidth().then(
-            if (point != null) Modifier.drawWithContent {
+            if (shown.point != null || shown.submittedPoint != null) Modifier.drawWithContent {
                 drawContent()
-                drawAnswerPoint(point, bitmap.width.toFloat(), bitmap.height.toFloat())
+                drawAnswerPoints(shown, bitmap.width.toFloat(), bitmap.height.toFloat())
             } else Modifier
         ),
         contentScale = ContentScale.Fit,
@@ -477,24 +482,28 @@ private const val MIN_POINT_STROKE_PX = 2f
 private const val POINT_DOT_RADIUS_IN_STROKES = 2.5f
 private const val POINT_AREA_ALPHA = 0.2f
 
-/**
- * Draws [point] over a bitmap of [bitmapWidth] x [bitmapHeight] that
- * `ContentScale.Fit` centred in this draw scope. The accepted area is a
- * circle of `deviation` times the image's shorter side, as SIQuester draws it.
- */
-private fun DrawScope.drawAnswerPoint(point: Answer.Point, bitmapWidth: Float, bitmapHeight: Float) {
+/** Centre the same fitted rectangle as ContentScale.Fit. */
+private fun DrawScope.drawAnswerPoints(shown: ShownItem, bitmapWidth: Float, bitmapHeight: Float) {
     val scale = minOf(size.width / bitmapWidth, size.height / bitmapHeight)
     val width = bitmapWidth * scale
     val height = bitmapHeight * scale
-    val center = Offset(
-        x = (size.width - width) / 2 + point.x.toFloat() * width,
-        y = (size.height - height) / 2 + point.y.toFloat() * height,
+    fun center(x: Double, y: Double) = Offset(
+        (size.width - width) / 2 + x.toFloat() * width,
+        (size.height - height) / 2 + y.toFloat() * height,
     )
-    val radius = point.deviation.toFloat() * minOf(width, height)
     val stroke = maxOf(MIN_POINT_STROKE_PX, minOf(width, height) * POINT_STROKE_SHARE)
-    if (radius > 0f) {
-        drawCircle(Palette.AnswerPoint.copy(alpha = POINT_AREA_ALPHA), radius, center)
-        drawCircle(Palette.AnswerPoint, radius, center, style = Stroke(width = stroke))
+    shown.point?.let { target ->
+        val spot = center(target.x, target.y)
+        val radius = PointGeometry(width.toDouble(), height.toDouble()).radius(target).toFloat()
+        if (radius > 0 && radius.isFinite()) {
+            drawCircle(Palette.AnswerPoint.copy(alpha = POINT_AREA_ALPHA), radius, spot)
+            drawCircle(Palette.AnswerPoint, radius, spot, style = Stroke(width = stroke))
+        }
+        drawCircle(Palette.AnswerPoint, stroke * POINT_DOT_RADIUS_IN_STROKES, spot)
     }
-    drawCircle(Palette.AnswerPoint, stroke * POINT_DOT_RADIUS_IN_STROKES, center)
+    shown.submittedPoint?.let { point ->
+        val spot = center(point.x, point.y)
+        drawCircle(Color.White, stroke * 5, spot, style = Stroke(width = stroke * 3))
+        drawCircle(Color(0xFF0074FF), stroke * 5, spot, style = Stroke(width = stroke * 1.8f))
+    }
 }

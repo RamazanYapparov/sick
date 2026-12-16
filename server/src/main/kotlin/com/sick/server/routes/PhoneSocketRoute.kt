@@ -51,7 +51,7 @@ fun Application.installPhoneSocketRoute(
                     return@webSocket
                 }
                 write(mapOf("type" to "ready", "version" to PROTOCOL_VERSION))
-                write(mapOf("type" to "state", "view" to phoneView(initial, playerId)))
+                write(mapOf("type" to "state", "view" to subscription.view(initial, playerId)))
                 val results = subscription.results
                 val history = RequestHistory()
                 coroutineScope {
@@ -96,7 +96,7 @@ fun Application.installPhoneSocketRoute(
                                 subscription.snapshots.onReceiveCatching { update ->
                                     val snapshot = update.getOrNull()
                                     if (snapshot != null) {
-                                        val view = phoneView(snapshot, playerId)
+                                        val view = subscription.view(snapshot, playerId)
                                         if (view == null) {
                                             write(mapOf("type" to "sessionEnded", "reason" to "player_gone"))
                                             running = false

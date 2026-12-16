@@ -71,3 +71,19 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; p
   #choice-options label { padding-block: .6rem; }
   #choice-help { font-size: .85rem; }
 }
+
+#point { flex: 1; min-height: 0; width: min(100%, 64rem); margin: auto; display: flex; flex-direction: column; gap: .7rem; padding: .75rem; text-align: center; }
+#point-status { margin: 0; font-size: 1.2rem; color: #ffdc72; }
+#point-stage { position: relative; overflow: hidden; flex: 1; min-height: 8rem; background: #040912; border-radius: .6rem; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#point-layer { position: absolute; pointer-events: none; }
+#point-layer img { width: 100%; height: 100%; display: block; }
+#point-marker { position: absolute; transform: translate(-50%, -50%); width: 1.35rem; height: 1.35rem; border: 4px solid #0074ff; border-radius: 50%; box-shadow: 0 0 0 2px white, inset 0 0 0 2px white, 0 1px 5px 2px #0008; }
+#point-help { margin: 0; color: #adc5e9; font-size: .95rem; }
+#point-zoom { display: flex; justify-content: center; gap: .5rem; }
+#point-zoom button { background: #263b5d; color: white; min-width: 3rem; }
+@media (orientation: landscape) and (max-height: 32rem) {
+  #point { display: grid; grid-template-columns: minmax(0, 1fr) 13rem; grid-template-rows: auto 1fr auto auto; gap: .4rem; padding: .4rem; }
+  #point-stage { grid-column: 1; grid-row: 1 / -1; }
+  #point > :not(#point-stage) { grid-column: 2; }
+  #point-help { font-size: .85rem; align-self: center; }
+}

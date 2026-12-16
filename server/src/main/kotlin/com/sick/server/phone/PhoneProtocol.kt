@@ -7,6 +7,7 @@ import com.sick.engine.GameEngine
 import com.sick.engine.GameError
 import com.sick.event.*
 import com.sick.service.PlayerError
+import com.sick.model.ImagePoint
 import com.sick.model.MAX_FINAL_TEXT
 import java.util.UUID
 
@@ -45,19 +46,25 @@ internal fun parseMessage(text: String): ClientMessage {
         val raw = string(key)
         return UUID.fromString(raw).also { require(it.toString().equals(raw, ignoreCase = true)) }
     }
+    fun coordinate(key: String): Double {
+        val value = node.get(key)
+        require(value != null && value.isNumber && value.doubleValue().isFinite())
+        return value.doubleValue()
+    }
     val type = string("type")
     val option = type == "submit" && node.has("optionId")
+    val point = type == "submit" && node.has("x")
     val fields = when (type) {
         "identify" -> setOf("type", "version", "playerId")
         "buzz", "skip" -> setOf("type", "requestId")
         "select" -> setOf("type", "requestId", "questionId", "selectionTurn")
         "removeTheme" -> setOf("type", "requestId", "step", "themeId")
         "confirmStake" -> setOf("type", "requestId", "step", "amount")
-        "draft", "submit" -> when {
-            !option -> setOf("type", "requestId", "step", "version", "text")
-            node.has("attemptId") -> setOf("type", "requestId", "attemptId", "questionId", "optionId")
-            else -> setOf("type", "requestId", "step", "version", "questionId", "optionId")
-        }
+        "draft", "submit" -> if (option || point) {
+            val turn = if (node.has("attemptId")) setOf("attemptId") else setOf("step", "version")
+            val answer = if (point) setOf("x", "y") else setOf("optionId")
+            setOf("type", "requestId", "questionId") + turn + answer
+        } else setOf("type", "requestId", "step", "version", "text")
         else -> throw IllegalArgumentException("Unsupported message type")
     }
     require(node.fieldNames().asSequence().all { it in fields }) { "Unexpected field" }
@@ -86,16 +93,25 @@ internal fun parseMessage(text: String): ClientMessage {
             val amount = integer("amount")
             fun(player: UUID) = ConfirmStake(step, player, amount)
         }
-        else -> if (option && node.has("attemptId")) {
+        else -> if (node.has("attemptId")) {
             val attempt = uuid("attemptId")
             val question = uuid("questionId")
-            val choice = integer("optionId")
-            fun(player: UUID) = SubmitOption(player, question, attempt, choice)
+            if (point) {
+                val spot = ImagePoint(coordinate("x"), coordinate("y"))
+                fun(player: UUID) = SubmitPoint(player, question, attempt, spot)
+            } else {
+                val choice = integer("optionId")
+                fun(player: UUID) = SubmitOption(player, question, attempt, choice)
+            }
         } else {
             val step = uuid("step")
             val version = number("version")
             require(version in 1..9_007_199_254_740_991L)
-            if (option) {
+            if (point) {
+                val question = uuid("questionId")
+                val spot = ImagePoint(coordinate("x"), coordinate("y"))
+                fun(player: UUID) = SubmitFinalPoint(step, player, version, question, spot)
+            } else if (option) {
                 val question = uuid("questionId")
                 val choice = integer("optionId")
                 fun(player: UUID) = SubmitFinalOption(step, player, version, question, choice)
@@ -126,14 +142,14 @@ internal fun dispatchPhoneCommand(engine: GameEngine, event: GameEvent): Pair<Co
                 is GameError.StaleSelection -> "stale_turn"
                 is GameError.QuestionUnavailable, is GameError.QuestionNotFound -> "question_unavailable"
                 is GameError.InvalidEvent -> if (observed.snapshot.state.isTimerPaused &&
-                    (event is PlayerBuzzed || event is PlayerSkipped || event is SubmitOption || event is FinalPlayerEvent)
+                    (event is PlayerBuzzed || event is PlayerSkipped || event is SubmitOption || event is SubmitPoint || event is FinalPlayerEvent)
                 ) "paused" else "wrong_phase_or_ineligible"
             }
             val message = when {
                 error !is GameError.InvalidEvent -> error.message
                 reason == "paused" -> "Game is paused"
                 event is FinalPlayerEvent -> "This final action is no longer available"
-                event is SubmitOption -> "This answer is no longer available"
+                event is SubmitOption || event is SubmitPoint -> "This answer is no longer available"
                 event is PlayerBuzzed -> "Buzz is unavailable right now"
                 event is PlayerSkipped -> "Skip is unavailable right now"
                 else -> "Question selection is unavailable right now"

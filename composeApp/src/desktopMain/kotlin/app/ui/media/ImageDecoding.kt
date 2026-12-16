@@ -22,9 +22,24 @@ internal fun QuestionDisplayItem.Image.loadBitmap(): Result<ImageBitmap> = runCa
  * Skia reads JPEG, PNG, GIF and WebP; AVIF is not among them, so a failed Skia
  * decode falls back to ImageIO, where the AVIF reader the app ships handles it.
  */
-internal fun decodeImage(input: InputStream): ImageBitmap? {
-    val bytes = input.use { it.readBytes() }
-    return runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }
-        .recoverCatching { ImageIO.read(bytes.inputStream())?.toComposeImageBitmap() }
-        .getOrNull()
+internal fun decodeImage(input: InputStream): ImageBitmap? = decodeImage(input.use { it.readBytes() })
+
+internal fun decodeImage(bytes: ByteArray, maxPixels: Long = Long.MAX_VALUE): ImageBitmap? {
+    return runCatching {
+        Image.makeFromEncoded(bytes).use {
+            if (it.width.toLong() * it.height > maxPixels) return null
+            it.toComposeImageBitmap()
+        }
+    }.recoverCatching {
+        ImageIO.createImageInputStream(bytes.inputStream()).use { input ->
+            val reader = ImageIO.getImageReaders(input).asSequence().firstOrNull() ?: return null
+            try {
+                reader.input = input
+                if (reader.getWidth(0).toLong() * reader.getHeight(0) > maxPixels) return null
+                reader.read(0).toComposeImageBitmap()
+            } finally {
+                reader.dispose()
+            }
+        }
+    }.getOrNull()
 }

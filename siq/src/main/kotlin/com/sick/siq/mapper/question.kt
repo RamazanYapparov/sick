@@ -80,15 +80,16 @@ private fun XmlQuestion.toSimpleAnswer(files: PackFiles) = Answer.Simple(
 private fun XmlQuestion.toPointAnswer(contents: List<Content>): Answer.Point? {
     val raw = right.answer.firstOrNull() ?: return null
     val parts = raw.split(',').map { it.trim().toDoubleOrNull() ?: return null }
-    if (parts.size !in 2..3) return null
+    if (parts.size !in 2..3 || !ImagePoint(parts[0], parts[1]).valid) return null
     val image = contents.firstOrNull { it is Content.Media && it.type == Content.Type.Image } as Content.Media?
         ?: unplayable("point answer without an image")
     return Answer.Point(
         image = image,
         x = parts[0],
         y = parts[1],
-        aspectRatio = parts.getOrNull(2) ?: 1.0,
-        deviation = findParamByName("answerDeviation")?.value?.trim()?.toDoubleOrNull() ?: 0.0,
+        aspectRatio = parts.getOrNull(2)?.takeIf { it.isFinite() && it > 0 } ?: 1.0,
+        deviation = findParamByName("answerDeviation")?.value?.trim()?.toDoubleOrNull()
+            ?.takeIf { it.isFinite() && it > 0 } ?: 0.0,
     )
 }
 

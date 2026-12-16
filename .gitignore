@@ -19,3 +19,4 @@ captures
 .worktrees/
 composeApp/logs/
 hs_err_pid*.log
+*.siq

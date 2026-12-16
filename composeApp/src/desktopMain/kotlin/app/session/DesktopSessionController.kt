@@ -9,6 +9,7 @@ import app.state.AudioPlaybackState
 import app.state.DesktopUiState
 import app.state.HostSession
 import app.state.audienceViews
+import app.ui.media.PointImages
 import com.sick.engine.EngineSnapshot
 import com.sick.engine.EngineTransition
 import com.sick.engine.GameEngine
@@ -69,7 +70,8 @@ class DesktopSessionController(
         Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.MOVE_TO_TRASH)
 
     private var engine: GameEngine = createEngine(emptyPack())
-    private var server: GameServer = GameServer(engine, port, buzzAllowed = { !engine.state.isTimerPaused })
+    private var pointImages = createPointImages(engine)
+    private var server = createServer(engine, pointImages)
     private var displayed = engine.snapshot()
     private var playback: QuestionPlayback = QuestionPlayback(engine, scope)
     private var engineListener: (EngineTransition) -> Unit = bindEngine(engine, playback)
@@ -94,6 +96,7 @@ class DesktopSessionController(
         playback.close()
         engine.removeListener(engineListener)
         server.stop()
+        pointImages.close()
         openedPack?.close()
     }
 
@@ -299,10 +302,12 @@ class DesktopSessionController(
         playback.close()
         engine.removeListener(engineListener)
         server.stop()
+        pointImages.close()
 
         engine = createEngine(pack)
         displayed = engine.snapshot()
-        server = GameServer(engine, port, buzzAllowed = { !engine.state.isTimerPaused })
+        pointImages = createPointImages(engine)
+        server = createServer(engine, pointImages)
         playback = QuestionPlayback(engine, scope)
         engineListener = bindEngine(engine, playback)
         server.start()
@@ -329,6 +334,11 @@ class DesktopSessionController(
                     // Pair the views with the exact transition playback has consumed, even if a
                     // phone has already moved the engine to the next phase on a worker thread.
                     displayed = EngineSnapshot(transition.state, transition.phase)
+                    val point = transition.state.currentQuestion?.answer as? Answer.Point
+                    if (point != null && transition.previousState.currentQuestion == null) {
+                        val images = pointImages
+                        scope.launch(Dispatchers.IO) { images.preload(point.image) }
+                    }
                     if (transition.phase == GamePhase.RevealingQuestion && transition.previousPhase == GamePhase.ChoosingQuestion) {
                         showCompleted = false
                     }
@@ -362,6 +372,7 @@ class DesktopSessionController(
             playback = playback.view,
             joinUrl = url,
             showCompleted = showCompleted,
+            pointPicture = (displayed.state.currentQuestion?.answer as? Answer.Point)?.let { pointImages.picture(it.image) },
         )
         val session = (previous?.session ?: HostSession(url)).copy(
             serverUrl = url,
@@ -389,6 +400,15 @@ class DesktopSessionController(
     private fun clearMessages() {
         updateSession { copy(errorMessage = null, infoMessage = null) }
     }
+
+    private fun createPointImages(target: GameEngine) = PointImages(
+        isCurrent = { image -> (target.state.currentQuestion?.answer as? Answer.Point)?.image === image },
+    ) {
+        EventQueue.invokeLater { if (engine === target) publishState() }
+    }
+
+    private fun createServer(target: GameEngine, images: PointImages) =
+        GameServer(target, port, pointImage = images::png, buzzAllowed = { !target.state.isTimerPaused })
 
     private fun createEngine(pack: Package): GameEngine = GameEngine(pack)
 

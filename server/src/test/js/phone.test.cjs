@@ -3,14 +3,14 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const vm = require('node:vm');
-const script = readFileSync(resolve(__dirname, '../../main/resources/phone/phone.js'), 'utf8');
+const script = readFileSync(resolve(__dirname, '../../main/resources/phone/point.js'), 'utf8') + '\n' + readFileSync(resolve(__dirname, '../../main/resources/phone/phone.js'), 'utf8');
 
 // Small DOM/socket harness runs the shipped client without a frontend toolchain.
 async function phone({ wakeLock, keepAwake = true, setup } = {}) {
   const elements = new Map(), sockets = [], timers = new Map();
   let now = 0, timerId = 0;
   class Element {
-    constructor(tag = 'div') { this.tag = tag; this.children = []; this.events = {}; this.dataset = {}; this.disabled = false; this.hidden = false; this.value = ''; this.textContent = ''; }
+    constructor(tag = 'div') { this.tag = tag; this.children = []; this.events = {}; this.dataset = {}; this.style = {}; this.disabled = false; this.hidden = false; this.value = ''; this.textContent = ''; }
     addEventListener(type, fn) { this.events[type] = fn; }
     setAttribute(name, value) { this[name] = value; }
     append(...children) { this.children.push(...children); }
@@ -611,4 +611,147 @@ test('final choice survives a step change on pause and never sends a text draft'
   ws.receive({ type: 'result', requestId: 1, outcome: 'accepted', revision: 8 });
   assert.ok(p.el('choice').hidden);
   assert.equal(p.el('choice-options').children.length, 0);
+});
+
+function pointView(revision, fields = {}) {
+  return snapshot({ revision, phase: 'PlayerAnswering', board: null, actions: { submit: true },
+    point: { questionId: 'q', attemptId: 'attempt', imageRef: 'original', locked: false, ...fields } });
+}
+
+async function pointPhone(view = pointView(5)) {
+  const p = await phone();
+  const stage = p.el('point-stage');
+  const bounds = { top: 25, left: 15, width: 300, height: 300 };
+  stage.getBoundingClientRect = () => bounds;
+  const layer = p.el('point-layer');
+  layer.getBoundingClientRect = () => ({
+    left: bounds.left + parseFloat(layer.style.left), top: bounds.top + parseFloat(layer.style.top),
+    width: parseFloat(layer.style.width), height: parseFloat(layer.style.height)
+  });
+  stage.setPointerCapture = () => {};
+  const ws = p.ready(undefined, view);
+  const img = () => p.el('point-layer').querySelectorAll('img')[0];
+  function load(width, height) {
+    Object.assign(img(), { naturalWidth: width, naturalHeight: height });
+    img().events.load();
+  }
+  function pointer(action, id, x, y) {
+    stage.events['pointer' + action]({ pointerId: id, button: 0, clientX: x + bounds.left, clientY: y + bounds.top });
+  }
+  function tap(x, y) {
+    pointer('down', 1, x, y);
+    pointer('up', 1, x, y);
+  }
+  return { ...p, ws, img, load, pointer, tap, bounds, marker: p.el('point-marker'), submit: p.el('submit-point') };
+}
+
+test('tap ignores fitted margins, moves the marker, survives rotation and submits only normalized coordinates', async () => {
+  const p = await pointPhone();
+  assert.ok(p.el('question-controls').hidden && p.submit.disabled);
+  assert.equal(p.img().src, '/point-image/original');
+  p.load(600, 300);
+  p.tap(100, 74);
+  assert.ok(p.submit.disabled);
+  p.tap(0, 75);
+  assert.equal(p.marker.style.left, '0%');
+  assert.equal(p.marker.style.top, '0%');
+  p.tap(300, 225);
+  assert.equal(p.marker.style.left, '100%');
+  assert.equal(p.marker.style.top, '100%');
+  p.tap(75, 150);
+  Object.assign(p.bounds, { width: 600, height: 200 });
+  p.window.events.resize();
+  assert.equal(p.marker.style.left, '25%');
+  assert.equal(p.marker.style.top, '50%');
+  assert.equal(p.el('point-layer').style.left, '100px');
+  p.tap(99, 100);
+  p.submit.click();
+  p.submit.click();
+  assert.equal(p.ws.sent.length, 2);
+  assert.match(p.el('point-status').textContent, /Submitting/);
+  assert.deepEqual(p.ws.sent[1], { type: 'submit', requestId: 1, questionId: 'q', attemptId: 'attempt', x: 0.25, y: 0.5 });
+  p.ws.receive({ type: 'result', requestId: 1, outcome: 'accepted', revision: 6 });
+  p.ws.receive({ type: 'state', view: pointView(6, { imageRef: null, locked: true }) });
+  assert.match(p.el('point-status').textContent, /submitted/);
+  assert.ok(!p.img() && p.marker.hidden);
+  p.ws.receive({ type: 'state', view: pointView(7, { attemptId: 'b', imageRef: 'next' }) });
+  p.load(150, 300);
+  p.tap(74, 100);
+  assert.ok(p.submit.disabled && p.marker.hidden);
+  assert.equal(p.img().src, '/point-image/next');
+});
+
+test('pinch and pan do not place a marker and the next tap undoes both transforms', async () => {
+  const p = await pointPhone();
+  p.load(1000, 1000);
+  p.pointer('down', 1, 100, 150);
+  p.pointer('down', 2, 200, 150);
+  p.pointer('move', 1, 50, 150);
+  p.pointer('move', 2, 250, 150);
+  p.pointer('up', 2, 250, 150);
+  p.pointer('up', 1, 50, 150);
+  assert.equal(p.el('point-layer').style.width, '600px');
+  p.pointer('down', 1, 100, 150);
+  p.pointer('move', 1, 175, 75);
+  p.pointer('up', 1, 175, 75);
+  assert.ok(p.submit.disabled);
+  p.tap(75, 225);
+  p.submit.click();
+  assert.equal(p.ws.sent[1].x, 0.25);
+  assert.equal(p.ws.sent[1].y, 0.75);
+});
+
+test('final image retry and pause keep the same question, only Submit sends a point with the latest step', async () => {
+  const view = (revision, step) => ({ ...finalView(revision, { step, draft: null }),
+    point: pointView(revision, { attemptId: null }).point });
+  const p = await pointPhone(view(5, 'start'));
+  const first = p.img();
+  first.events.error();
+  assert.ok(!p.el('point-retry').hidden && p.el('final').hidden);
+  p.el('point-retry').click();
+  assert.notEqual(first, p.img());
+  p.load(100, 200);
+  first.events.error();
+  p.tap(150, 225);
+  p.ws.receive({ type: 'state', view: view(6, 'start') });
+  p.ws.receive({ type: 'state', view: { ...view(7, 'pause'), paused: true } });
+  p.tap(75, 0);
+  p.submit.click();
+  p.advance(1000);
+  assert.equal(p.ws.sent.length, 1);
+  p.ws.receive({ type: 'state', view: view(8, 'resume') });
+  p.submit.click();
+  assert.deepEqual(p.ws.sent[1], { type: 'submit', requestId: 1, questionId: 'q', step: 'resume', version: 1, x: 0.5, y: 0.75 });
+  p.ws.receive({ type: 'state', view: finalView(9, { draft: null, locked: true }, 'FinalReview') });
+  p.ws.receive({ type: 'result', requestId: 1, outcome: 'accepted', revision: 9 });
+  assert.ok(p.el('point').hidden && !p.img());
+});
+
+test('lost point acknowledgement reconnects to a clean lock without a replay', async () => {
+  const p = await pointPhone();
+  p.load(300, 300);
+  p.tap(250, 150);
+  p.submit.click();
+  p.advance(5500);
+  const ws = p.ready(undefined, pointView(6, { imageRef: null, locked: true }));
+  assert.equal(ws.sent.length, 1);
+  assert.ok(p.submit.disabled && !p.img());
+  assert.match(p.el('point-status').textContent, /submitted/);
+});
+
+test('a rejected point can be moved and a fresh connection restores no unsubmitted marker', async () => {
+  const p = await pointPhone();
+  p.load(100, 100);
+  p.tap(75, 150);
+  p.submit.click();
+  p.ws.receive({ type: 'result', requestId: 1, outcome: 'rejected', revision: 5 });
+  assert.equal(p.submit.disabled, false);
+  p.tap(150, 150);
+  assert.equal(p.marker.style.left, '50%');
+  p.ws.close();
+  p.advance(500);
+  const ws = p.ready(undefined, pointView(6, { imageRef: 'replacement' }));
+  p.load(100, 100);
+  assert.ok(p.marker.hidden && p.submit.disabled);
+  assert.equal(ws.sent.length, 1);
 });

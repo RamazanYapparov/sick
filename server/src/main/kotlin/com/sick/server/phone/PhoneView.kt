@@ -13,6 +13,12 @@ data class PhoneQuestion(val id: String, val price: Int, val played: Boolean)
 data class PhoneTheme(val name: String, val questions: List<PhoneQuestion>)
 data class PhoneBoard(val selectionTurn: Long, val themes: List<PhoneTheme>)
 data class PhoneOption(val id: Int, val label: String, val text: String)
+data class PhonePoint(
+    val questionId: UUID,
+    val attemptId: UUID?,
+    val locked: Boolean,
+    val imageRef: UUID? = null,
+)
 data class PhoneChoice(
     val questionId: UUID,
     val attemptId: UUID?,
@@ -47,6 +53,7 @@ data class PhoneView(
     val board: PhoneBoard?,
     val finalRound: PhoneFinal?,
     val choice: PhoneChoice?,
+    val point: PhonePoint?,
 )
 
 /** Audience boundary: no question text, answer keys, media, paths, or Pack objects cross it. */
@@ -62,9 +69,11 @@ fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
     }
     val final = state.finalView(playerId)
     val choice = state.choiceView(phase, playerId)
+    val point = state.pointView(phase, playerId)
     val editing = final?.draft != null && !state.isTimerPaused
     val status = when {
         state.isTimerPaused -> "Paused"
+        point != null -> if (point.locked) "Answer submitted" else "Mark a spot"
         choice?.verdict == "correct" -> "Correct"
         choice?.verdict == "wrong" -> "Wrong"
         choice != null -> if (choice.locked) "Answer submitted" else "Choose one answer"
@@ -101,10 +110,11 @@ fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
             select = choosing,
             removeTheme = !state.isTimerPaused && !final?.themes.isNullOrEmpty(),
             confirmStake = !state.isTimerPaused && final?.limit != null && !final.confirmed,
-            draft = editing, submit = editing || (choice?.locked == false && !state.isTimerPaused),
+            draft = editing, submit = !state.isTimerPaused && (editing || choice?.locked == false || point?.locked == false),
         ),
         finalRound = final,
         choice = choice,
+        point = point,
         board = if (choosing) PhoneBoard(state.selectionTurn, state.currentRound?.themes.orEmpty().filter { theme ->
             theme.questions.any { it.id !in state.playedQuestionIds }
         }.map { theme ->
@@ -119,6 +129,18 @@ private fun GameState.reviewStatus(id: UUID): String {
         return if (checkNotNull(final.scoreChange) > 0) "Correct" else "Wrong"
     }
     return "The host is reviewing answers"
+}
+
+internal fun GameState.pointView(phase: GamePhase, id: UUID): PhonePoint? {
+    val question = currentQuestion ?: return null
+    if (question.answer !is Answer.Point) return null
+    val final = finalRound
+    val locked = when {
+        phase == GamePhase.PlayerAnswering && answeringPlayerId == id -> answerAttempt?.point != null
+        phase == GamePhase.FinalAnswering && final != null && id in final.roster -> final.answers[id]?.locked == true
+        else -> return null
+    }
+    return PhonePoint(question.id, answerAttempt?.id, locked)
 }
 
 private fun GameState.choiceView(phase: GamePhase, id: UUID): PhoneChoice? {
@@ -155,7 +177,7 @@ private fun GameState.finalView(id: UUID): PhoneFinal? {
         } else emptyList(),
         limit = f.limits[id].takeIf { f.phase == GamePhase.FinalBetting },
         confirmed = id in f.stakes,
-        draft = if (editing && currentQuestion?.answer !is Answer.Select) answer?.text.orEmpty() else null,
+        draft = if (editing && currentQuestion?.answer is Answer.Simple) answer?.text.orEmpty() else null,
         version = if (editing) answer?.version ?: 0L else null,
         locked = answer?.locked == true,
     )

@@ -5,6 +5,9 @@ import app.state.Panel
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.sick.service.ScoreMultiplier
+import com.sick.model.ImagePoint
+import java.awt.image.BufferedImage
+import javax.imageio.ImageIO
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -228,11 +231,63 @@ class MobileSelectionIntegrationTest {
         }
     }
 
-    private fun withGame(xml: String, play: (DesktopSessionController, (String) -> String, (String) -> Phone) -> Unit) {
+    @Test fun `Host Pick serves only unmarked pixels and the host can override the suggestion`() {
+        val xml = """<package name="Point" version="5"><rounds><round name="Round"><themes>
+            <theme name="T"><questions><question price="100"><params>
+              <param name="question"><item type="image" isRef="True">secret.png</item></param>
+              <param name="answerType">point</param><param name="answerDeviation">0.1</param>
+            </params><right><answer>0.5,0.5,1</answer></right>
+            </question></questions></theme></themes></round></rounds></package>"""
+        val bitmap = BufferedImage(2000, 1000, BufferedImage.TYPE_INT_RGB)
+        bitmap.createGraphics().apply {
+            color = java.awt.Color.GREEN
+            fillRect(0, 0, 2000, 500)
+            dispose()
+        }
+        withGame(xml, bitmap) { controller, join, phone ->
+            val id = java.util.UUID.fromString(join("Alice"))
+            val alice = phone(id.toString())
+            edt { controller.startGame() }
+            edt { controller.selectActivePlayer(id) }
+            edt { controller.selectQuestion(controller.uiState.host.board!!.themes.single().questions.single().id) }
+            fun awaitPhase(phase: String): JsonNode {
+                while (true) {
+                    val view = alice.await("state")["view"]
+                    if (view["phase"].asText() == phase) return view
+                }
+            }
+            awaitPhase("ShowingQuestion")
+            edt { controller.chooseAnsweringPlayer(id) }
+            val view = awaitPhase("PlayerAnswering")
+            val point = view["point"]
+            assertFalse(view.toString().contains("secret"))
+            val url = URI("http://localhost:${alice.port}/point-image/${point["imageRef"].asText()}")
+            val png = url.toURL().openStream().use { ImageIO.read(it) }
+            assertEquals(1600, png.width)
+            assertEquals(800, png.height)
+            assertEquals(java.awt.Color.GREEN.rgb, png.getRGB(800, 320))
+            assertEquals(java.awt.Color.BLACK.rgb, png.getRGB(800, 420))
+            alice.send(mapOf("type" to "submit", "requestId" to 1, "questionId" to point["questionId"].asText(),
+                "attemptId" to point["attemptId"].asText(), "x" to 0.58, "y" to 0.5))
+            assertEquals("accepted", alice.await("result")["outcome"].asText())
+            val host = edt { controller.uiState.host }
+            assertEquals(ImagePoint(0.58, 0.5), (host.panel as Panel.Question).items.single().submittedPoint)
+            assertEquals("Suggested verdict · Wrong", host.answerSummary!!.last())
+            edt { controller.markAnswerCorrect(ScoreMultiplier.DOUBLE) }
+            assertEquals(200, edt { controller.uiState.host.players.single().score })
+        }
+    }
+
+    private fun withGame(xml: String, image: BufferedImage? = null, play: (DesktopSessionController, (String) -> String, (String) -> Phone) -> Unit) {
         val directory = Files.createTempDirectory("mobile-selection-test")
         val pack = directory.resolve("pack.siq")
         ZipOutputStream(Files.newOutputStream(pack)).use {
             it.putNextEntry(ZipEntry("content.xml")); it.write(xml.toByteArray()); it.closeEntry()
+            if (image != null) {
+                it.putNextEntry(ZipEntry("Images/secret.png"))
+                ImageIO.write(image, "png", it)
+                it.closeEntry()
+            }
         }
         val port = ServerSocket(0).use { it.localPort }
         val dispatcher = object : CoroutineDispatcher() {
@@ -252,7 +307,7 @@ class MobileSelectionIntegrationTest {
                 return json.readTree(response.body())["playerId"].asText()
             }
             fun phone(id: String): Phone {
-                val listener = Phone()
+                val listener = Phone(port)
                 val socket = http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(5))
                     .buildAsync(URI("ws://localhost:$port/ws"), listener).get(5, TimeUnit.SECONDS)
                 sockets.add(socket)
@@ -278,7 +333,7 @@ class MobileSelectionIntegrationTest {
         return result!!.getOrThrow()
     }
 
-    private inner class Phone : WebSocket.Listener {
+    private inner class Phone(val port: Int) : WebSocket.Listener {
         lateinit var socket: WebSocket
         private val messages = LinkedBlockingQueue<JsonNode>()
         private val text = StringBuilder()

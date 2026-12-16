@@ -1,5 +1,6 @@
 package com.sick.event
 
+import com.sick.model.ImagePoint
 import com.sick.service.ScoreMultiplier
 import java.util.UUID
 
@@ -34,6 +35,14 @@ data class ConfirmStake(override val step: UUID, override val playerId: UUID, va
 sealed interface FinalAnswerEvent : FinalPlayerEvent {
     val version: Long
 }
+
+data class SubmitFinalPoint(
+    override val step: UUID,
+    override val playerId: UUID,
+    override val version: Long,
+    val questionId: UUID,
+    val point: ImagePoint,
+) : FinalAnswerEvent
 
 data class SubmitFinalOption(
     override val step: UUID,

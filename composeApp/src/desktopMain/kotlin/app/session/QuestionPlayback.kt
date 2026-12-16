@@ -20,6 +20,7 @@ import com.sick.event.QuestionRevealed
 import com.sick.event.RejectedOptionShown
 import com.sick.event.ResumeTimer
 import com.sick.event.SubmitOption
+import com.sick.event.SubmitPoint
 import com.sick.event.TimerExpired
 import com.sick.event.TimerTick
 import com.sick.model.Answer
@@ -161,6 +162,7 @@ class QuestionPlayback(
             return
         }
         when (transition.event) {
+            is SubmitPoint -> answerTimer?.stop()
             PauseTimer -> {
                 questionTimer.stop()
                 answerTimer?.stop()
@@ -293,7 +295,7 @@ class QuestionPlayback(
 
     private fun startAnswerTimer() {
         val attempt = checkNotNull(state.answerAttempt)
-        if (state.isTimerPaused) return
+        if (state.isTimerPaused || attempt.point != null) return
         answerTimer?.stop()
         answerTimer = GameTimer(
             onTick = { engine.process(AnswerTimerTick(attempt.id)) },

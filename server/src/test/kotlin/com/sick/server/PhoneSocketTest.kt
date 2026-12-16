@@ -15,7 +15,7 @@ import kotlinx.coroutines.withTimeout
 import java.util.UUID
 import kotlin.test.*
 
-private class PhonePeer(private val socket: WebSocketSession) {
+internal class PhonePeer(private val socket: WebSocketSession) {
     private val saved = mutableListOf<JsonNode>()
     suspend fun send(value: Any) { socket.send(Frame.Text(phoneJson.writeValueAsString(value))) }
     suspend fun await(type: String, predicate: (JsonNode) -> Boolean = { true }): JsonNode = withTimeout(5_000) {

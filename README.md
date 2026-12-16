@@ -46,7 +46,7 @@ The app starts:
 7. The Chooser taps a price on their phone, or the host selects it on the board.
 8. Use the host controls to:
    - choose the answering player manually if needed
-   - mark spoken and written answers `Correct` or `Wrong`
+   - mark spoken answers, written answers and Point Answers `Correct` or `Wrong`
    - `Skip Question`
    - adjust scores manually
    - advance to the next round
@@ -66,18 +66,18 @@ stays fixed until the round ends.
    the player's score when betting starts. **All in** fills the field and
    still needs confirmation. Scores of 1 or less and unconfirmed stakes
    automatically get a stake of 1.
-3. After a three-second countdown, type a private answer, describe the spot
+3. After a three-second countdown, type a private answer, mark a spot
    for a Point Answer, or select one Answer Option. Players can answer during
    the first media playback. The 45 seconds start after it ends or the host
    skips it. Replaying media uses answer time.
-4. For options, tap **Submit answer** to lock your choice. An unsubmitted
-   choice counts as missing. For text, **Submit and lock answer** commits
-   the current text. Otherwise the last draft saved on the host counts when
+4. Tap **Submit point** or **Submit answer** to lock a point or option.
+   Unsubmitted points and options count as missing. For text,
+   **Submit and lock answer** commits the current text. Otherwise the last draft saved on the host counts when
    time runs out or the host closes answers. Both windows show who has
    finished. Review starts early if everyone submits.
 5. Review starts with the lowest score. Each player's name appears for one
    second, then their answer appears. The game scores an Answer Option at
-   reveal, adding or subtracting the full stake. For written answers, use
+   reveal, adding or subtracting the full stake. For written answers and points, use
    the **x0.5**, **Correct** or **x2** buttons to award half
    the stake (rounded up), the full stake or twice the stake. **Wrong** costs
    the full stake. Missing answers settle as wrong when revealed. Both
@@ -131,10 +131,28 @@ choice or apply a multiplier. Before submission the host can pause or use
 wrong and others can still Buzz, the Shared Display highlights it for two
 seconds before the next Buzz Window opens.
 
-Phones receive only option IDs, labels and text in Shared Display order
-while eligible to choose. The question, media and answer key stay on the
-desktop. A pause preserves the local choice. Reconnecting restores submission
+For Answer Options, phones receive only IDs, labels and text in Shared
+Display order while eligible to choose. The answer key stays on the desktop.
+A pause preserves the local choice. Reconnecting restores submission
 status or the result during reveal and discards unsubmitted choices.
+
+For a **Point Answer**, the Answering Player gets the first question image
+after a Buzz or Host Pick. In a final, each finalist gets a private copy.
+Tap to place or move the blue ring, pinch or use **+** and **−** to zoom,
+and drag to pan. **Fit** resets the view. Rotation and pause preserve the
+marker. **Submit point** locks it. Reconnecting restores submission status
+and clears any unsubmitted marker.
+
+A regular submission stops the answer timer. The host sees the player's
+point alongside the red target and decides the verdict. A positive radius
+gives the host a suggestion based on the displayed image. If the player
+cannot use their phone, they can answer aloud. A new Buzz Window starts
+with a clean image.
+
+In a final, **Retry loading image** leaves the shared timer running. If
+collection ends without a submitted point, the player loses their stake
+on reveal. Only the current player's point appears during Final Review.
+The Shared Display shows the target with the correct answer.
 
 **Keep screen on during play** is checked by default on the join page. Leave the
 game tab visible. The phone uses the [Screen Wake Lock API](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API)
@@ -149,12 +167,14 @@ The phone reconnects automatically after a temporary connection loss. Commands
 are never saved or replayed: if an acknowledgement is lost, the page refreshes
 game state. Removal, reset, or loading another Pack returns the phone to joining.
 Refreshing the page also uses the name-based join flow; multiple tabs with the
-same name share one player's eligibility. All phone assets are served locally;
-internet access is unnecessary during play.
+same name share one player's eligibility and image access. Anyone with a
+live image link can fetch it. Use a trusted network. The host serves all
+phone assets locally and needs network access for remote Pack media.
 
 Transport, limits, and JSON messages are documented in
 [ADR 0005](docs/adr/0005-reactive-phone-websocket.md),
-[ADR 0007](docs/adr/0007-phone-answer-options.md) and the
+[ADR 0007](docs/adr/0007-phone-answer-options.md),
+[ADR 0008](docs/adr/0008-phone-point-answers.md) and the
 [phone protocol](docs/phone-protocol.md).
 
 ## SIQ packs
@@ -163,7 +183,7 @@ sick plays `.siq` packs made for [SIGame](https://github.com/VladimirKhil/SI) by
 
 Support for the format is partial. sick supports regular rounds and finals with the following content.
 
-- regular questions: players buzz and answer aloud or submit an automatically scored Answer Option
+- regular questions: players buzz and answer aloud, mark a Point Answer or submit an automatically scored Answer Option
 - text, image, audio and video content, from the pack or from a URL
 - answers with options (`answerType="select"`) and Point Answers on an image (`answerType="point"`)
 

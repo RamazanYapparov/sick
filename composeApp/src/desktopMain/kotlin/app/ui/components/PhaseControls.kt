@@ -138,10 +138,10 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
             is HostControls.Answering -> {
                 val prompt = if (controls.canJudge) "Answering player: ${controls.playerName}"
                     else "${controls.playerName} is choosing an answer on their phone"
-                Text("$prompt. ${timerLabel(controls.timer)}")
+                Text(if (controls.timer == null) "${controls.playerName} submitted a point" else "$prompt. ${timerLabel(controls.timer)}")
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PauseButton(controls.timer, controller)
+                    controls.timer?.let { PauseButton(it, controller) }
                     if (controls.canJudge) {
                         VerdictButtons(onAccept = controller::markAnswerCorrect, onReject = controller::markAnswerWrong)
                         Spacer(Modifier.width(8.dp))

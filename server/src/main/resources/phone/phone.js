@@ -124,7 +124,7 @@
 
   function renderFinal() {
     const f = view?.finalRound;
-    if (!f || view.choice || !connected()) {
+    if (!f || view.choice || view.point || !connected()) {
       if (!el('final').hidden) resetFinal();
       return;
     }
@@ -297,6 +297,14 @@
     sendCommand('submit', { ...turn, questionId, optionId: choiceDraft.optionId });
   });
 
+  const renderPoint = createPointEditor(draft => {
+    if (!connected() || !view.point || view.point.imageRef !== draft.ref) return;
+    const { questionId, attemptId } = view.point;
+    const turn = attemptId ? { attemptId } :
+      { step: view.finalRound.step, version: view.finalRound.version + 1 };
+    sendCommand('submit', { ...turn, questionId, ...draft.spot }, draft);
+  });
+
   function render() {
     const online = connected();
     const connection = el('connection');
@@ -312,6 +320,7 @@
     }
     renderFinal();
     renderChoice();
+    renderPoint(online && view.point, !!view?.finalRound, view?.paused, hasPending('submit'), view?.actions.submit);
     const choosing = view?.phase === 'ChoosingQuestion';
     const board = choosing ? view.board : null;
     el('board').hidden = !board;
@@ -319,7 +328,7 @@
     el('choosing').hidden = !chooser;
     if (el('chooser').textContent !== chooser) el('chooser').textContent = chooser;
     // Keep Buzz in place from the reveal through any Late Buzz and reopened Buzz Window.
-    el('question-controls').hidden = !!view?.choice ||
+    el('question-controls').hidden = !!view?.choice || !!view?.point ||
       !['RevealingQuestion', 'ShowingQuestion', 'PlayerAnswering', 'ShowingRejectedOption'].includes(view?.phase);
     const key = JSON.stringify(board);
     // Keep price nodes and focus when only scores/status/revision change.
@@ -383,6 +392,7 @@
     clearTimeout(reconnectTimer);
     disconnect();
     view = null;
+    renderPoint(null);
     boardKey = null;
     el('board').replaceChildren();
     stopKeepingAwake();
@@ -424,7 +434,9 @@
         if (!command) return;
         clearTimeout(command.timer);
         pending.delete(message.requestId);
-        if (command.choice) {
+        if (command.point) {
+          if (message.outcome === 'accepted') command.point.submitted = true;
+        } else if (command.choice) {
           if (command.choice === choiceDraft && message.outcome === 'accepted') choiceDraft.submitted = true;
         } else finalResult(command, message);
         // A result can arrive before the snapshot that removes this board.
@@ -445,7 +457,7 @@
     };
     ws.onerror = ws.onclose = () => reconnect(ws);
   }
-  function sendCommand(type, fields = {}) {
+  function sendCommand(type, fields = {}, point = null) {
     if (!connected() || hasPending(type)) return;
     if (type === 'select' && (!canSelect() || fields.selectionTurn !== view.board.selectionTurn)) return;
     const ws = socket;
@@ -456,7 +468,7 @@
     }, 5000);
     pending.set(id, {
       type, timer, selectionTurn: fields.selectionTurn, step: fields.step, version: fields.version, finalIndex,
-      choice: fields.optionId != null ? choiceDraft : null
+      point, choice: fields.optionId != null ? choiceDraft : null
     });
     el('result').textContent = '';
     try { ws.send(JSON.stringify({ type, requestId: id, ...fields })); }

@@ -16,7 +16,7 @@ fun Answer.hostSummary(): List<String> = when (this) {
     }
     is Answer.Point -> listOf(
         "Point on the question image: ${coordinatesLabel()}",
-        "Marked in red on the question image (the Shared Display shows it with the answer).",
+        "Red marks the target. The blue ring marks the player’s point.",
     )
 }
 

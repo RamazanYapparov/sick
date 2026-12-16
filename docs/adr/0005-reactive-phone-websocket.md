@@ -21,7 +21,10 @@ and QuestionPlayback transition path for both desktop windows.
 The engine supplies atomic state/phase snapshots and an atomic initial-snapshot
 subscription. Every accepted event advances a revision. Command results carry
 the revision at the decision, and phones ignore older state/status. Only the
-dedicated phone view is serialized; question/answer/media content never enters it.
+dedicated phone view is serialized. The two content exceptions are
+[Answer Options](0007-phone-answer-options.md) and a temporary reference
+to the unmarked [Point Answer image](0008-phone-point-answers.md).
+Image bytes and Pack solutions stay out of snapshots.
 Each listener only offers immutable snapshot references to a conflated channel.
 View building, JSON serialization, and network writes happen outside the engine
 lock, preserving Reaction Time's meaning in ADR 0001.

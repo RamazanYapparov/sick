@@ -1,5 +1,6 @@
 package com.sick.event
 
+import com.sick.model.ImagePoint
 import com.sick.service.ScoreMultiplier
 import java.util.UUID
 
@@ -21,6 +22,7 @@ data object QuestionRevealed : GameEvent
 data class PlayerBuzzed(val playerId: UUID) : GameEvent
 data class PlayerSkipped(val playerId: UUID) : GameEvent
 data class SubmitOption(val playerId: UUID, val questionId: UUID, val attemptId: UUID, val optionId: Int) : GameEvent
+data class SubmitPoint(val playerId: UUID, val questionId: UUID, val attemptId: UUID, val point: ImagePoint) : GameEvent
 data class RejectedOptionShown(val attemptId: UUID) : GameEvent
 data object PauseTimer : GameEvent
 data object ResumeTimer : GameEvent

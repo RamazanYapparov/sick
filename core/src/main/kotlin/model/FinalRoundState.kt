@@ -11,8 +11,9 @@ data class FinalAnswer(
     val version: Long = 0,
     val locked: Boolean = false,
     val optionId: Int? = null,
+    val point: ImagePoint? = null,
 ) {
-    val missing get() = optionId == null && text.isBlank()
+    val missing get() = point == null && optionId == null && text.isBlank()
 }
 
 enum class ReviewStage { Name, Answer, Outcome }

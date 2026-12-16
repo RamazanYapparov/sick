@@ -249,6 +249,45 @@ class FinalPlaybackTest {
         assertNull(t.controls.judgment)
     }
 
+    @Test fun `private points reveal one at a time and the target follows the last outcome`() = runTest {
+        val target = Answer.Point(image, 0.5, 0.5, 1.0, 0.1)
+        val t = table(image, answer = target, scores = listOf(0, 0, 0))
+        seconds(3)
+        val q = t.engine.state.currentQuestion!!.id
+        val points = listOf(ImagePoint(0.125, 0.25), ImagePoint(0.75, 0.875))
+        points.forEachIndexed { i, point ->
+            t.send(SubmitFinalPoint(t.f.step, t.f.roster[i], 1, q, point))
+            seconds(2)
+            assertEquals(QuestionRole.Ready, t.views.sharedDisplay.players[i].role)
+            assertTrue(t.panels.all { (it as Panel.Question).items.none { item -> item.submittedPoint != null } })
+        }
+        assertEquals(41, t.f.seconds)
+        seconds(41)
+        for ((index, point) in points.withIndex()) {
+            t.panels.forEach { assertEquals(Panel.FinalReview("P$index", null, null, null), it) }
+            seconds(1)
+            fun checkPoint() {
+                val host = assertIs<Panel.FinalReview>(t.views.host.panel)
+                val room = assertIs<Panel.FinalReview>(t.views.sharedDisplay.panel)
+                assertEquals(point, host.image!!.submittedPoint)
+                assertEquals(target, host.image.point)
+                assertEquals(host.image.copy(point = null), room.image)
+            }
+            checkPoint()
+            assertNull((t.views.host.panel as Panel.FinalReview).stake)
+            val judge = assertNotNull(t.controls.judgment)
+            t.send(if (index == 0) judge.accept(ScoreMultiplier.DOUBLE) else judge.reject())
+            checkPoint()
+            assertEquals(1, (t.views.sharedDisplay.panel as Panel.FinalReview).stake)
+            t.send(AdvanceReview(t.f.step))
+        }
+        seconds(1)
+        t.panels.forEach { assertEquals(Panel.FinalReview("P2", "No answer", 1, -1), it) }
+        assertEquals(listOf(2, -1, -1), t.engine.state.players.map { it.score })
+        t.send(AdvanceReview(t.f.step))
+        t.panels.forEach { assertEquals(target, assertIs<Panel.Answer>(it).items.single().point) }
+    }
+
     @Test fun `point and correct option stay hidden until after a missing answer settles`() = runTest {
         val point = Answer.Point(image, 0.1, 0.5, 1.0, 0.2)
         val options = Answer.Select(listOf(Answer.Select.Option("A", "Right", true)))

@@ -87,7 +87,7 @@ class SiqPackTest {
     }
 
     @Test
-    fun `a Point Answer without aspect ratio or deviation is square and exact`() {
+    fun `a Point Answer without aspect ratio or deviation has default metadata and no radius`() {
         val pack = open(
             question(100, image("map.png"), answer = "0.2, 0.8", params = point(deviation = null)),
             files = mapOf("Images/map.png" to "m"),
@@ -101,8 +101,23 @@ class SiqPackTest {
     }
 
     @Test
+    fun `a remote first image stays the Point Answer image and a missing local image is skipped`() {
+        val pack = open(
+            question(100, remoteImage("map") + image("second.png"), "0,1,2.5", params = point("NaN")),
+            question(200, image("missing.png"), "0.1,0.2", params = point(null)),
+            files = mapOf("Images/second.png" to "file"),
+        )
+        val q = pack.questions().single()
+        val answer = assertIs<Answer.Point>(q.answer)
+        assertEquals(q.contents.first(), answer.image)
+        assertEquals("http://media.test/map.png", assertIs<Source.Remote>(answer.image.source).url.toString())
+        assertEquals(2.5, answer.aspectRatio)
+        assertEquals(0.0, answer.deviation)
+    }
+
+    @Test
     fun `a malformed Point Answer falls back to a simple text answer`() {
-        listOf("somewhere left", "0.5", "0.1,0.2,1.5,9", "0,5;0,5").forEach { raw ->
+        listOf("somewhere left", "0.5", "0.1,0.2,1.5,9", "0,5;0,5", "NaN,0", "0,Infinity", "1.1,0").forEach { raw ->
             val pack = open(question(100, remoteImage("map"), answer = raw, params = point(deviation = "0.1")))
 
             val answer = assertIs<Answer.Simple>(pack.questions().single().answer, raw)

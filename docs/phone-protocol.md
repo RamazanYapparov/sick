@@ -58,6 +58,7 @@ A snapshot is `{"type":"state","view":{...}}`, containing:
 | `actions` | Advisory `buzz`, `skip`, `select` booleans |
 | `board` | Chooser only during ChoosingQuestion; otherwise null |
 | `choice` | The identified player's Answer Options or submission status, otherwise null |
+| `point` | The identified player's Point Answer image reference or submission status, otherwise null |
 
 The board contains `selectionTurn` and `themes`. Fully played themes are omitted.
 Each theme has `name` and
@@ -132,6 +133,47 @@ is final. The existing `select` command always picks a board question.
   Keep edits local. Only the first valid submission locks the player's answer.
   After reconnect use the new snapshot and discard unsent input. An option
   still unsubmitted when final collection closes counts as missing.
+
+## Point Answers
+
+For `answerType="point"`, only the Answering Player during `PlayerAnswering`
+and individual finalists during `FinalAnswering` receive a non-null `point`.
+It contains `questionId`, `attemptId` (null in a final), `locked` and
+`imageRef`. Check `actions.submit`. Pausing disables submission and keeps
+the image reference. In a final, `finalRound.draft` is null and text
+commands are rejected. Use the latest step and the next version.
+
+Fetch `GET /point-image/{imageRef}` while unlocked. The opaque UUID grants
+access to the unmarked first question image on this socket's current attempt.
+Treat it as a bearer link. Anyone who knows it can read the image while it
+is live. Joining by the same name also grants that player's access. Use a
+trusted network. A new connection gets a fresh reference. The server checks
+eligibility again after loading. Submission, attempt end, disconnect,
+player removal, reset and Pack replacement invalidate access.
+
+Success returns `image/png` with `Cache-Control: private, no-store`.
+The longest side is at most 1600 pixels. The response limit is 12 MiB.
+The route accepts no source path or URL. A bad reference or unavailable
+image returns 404. At 16 concurrent requests the server returns 503 to
+additional requests. Retry on failure. The timer continues. In regular
+rounds the host can judge a spoken answer. In finals only a submitted
+point counts.
+
+Use `submit` with finite JSON numbers `x` and `y` in [0, 1], measured from
+the top left of the image after removing margins, zoom and pan.
+
+```json
+{"type":"submit","requestId":10,"questionId":"59c95f6e-cb85-413d-a05a-4f59688455eb","attemptId":"e644e69a-a544-401e-b57c-3a50761dabfc","x":0.25,"y":0.5}
+{"type":"submit","requestId":11,"questionId":"e22a3595-b7dd-4c27-8bee-ec2977f4f61c","step":"cc93c7ac-554d-43c3-807a-278ce9ec5651","version":1,"x":0,"y":1}
+```
+
+The first valid submission locks the answer across tabs. While awaiting
+judgment or the end of collection, `locked` is true and `imageRef` is null.
+No view echoes coordinates or sends the target, radius or suggested verdict.
+Discard tentative markers on disconnect or attempt change. Never replay
+a submission. A regular submission stops the answer timer. A final submission
+leaves the shared clock running for the other finalists. The host judges
+each revealed point. A missing final answer settles as wrong on reveal.
 
 ## Final rounds
 

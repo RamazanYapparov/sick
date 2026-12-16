@@ -2,6 +2,7 @@ package app.state
 
 import app.session.PlaybackView
 import com.sick.event.*
+import com.sick.model.Answer
 import com.sick.model.GameState
 import com.sick.model.ReviewStage
 import com.sick.service.ScoreMultiplier
@@ -26,7 +27,7 @@ internal fun GameState.finalReady(): Set<UUID> {
 
 private fun GameState.themeLabel(index: Int) = "${index + 1}. ${checkNotNull(currentRound).themes[index].name}"
 
-internal fun GameState.finalPanel(): Panel? {
+internal fun GameState.finalPanel(host: Boolean, picture: PointPicture?): Panel? {
     val f = finalRound ?: return null
     val timer = if (f.seconds > 0) TimerView(f.seconds, isTimerPaused) else null
     return when (f.phase) {
@@ -38,14 +39,22 @@ internal fun GameState.finalPanel(): Panel? {
             if (f.phase == GamePhase.FinalBetting) "Place your stakes" else "Get ready",
             listOf(checkNotNull(currentRound).themes[f.themes.single()].name), timer,
         )
-        GamePhase.FinalReview -> Panel.FinalReview(
-            player = findPlayer(f.reviewing)!!.name,
-            answer = if (f.stage == ReviewStage.Name) null else f.answers.getValue(f.reviewing).let {
-                it.optionId?.let(::optionText) ?: it.text.ifBlank { "No answer" }
-            },
-            stake = if (f.stage == ReviewStage.Outcome) f.stakes.getValue(f.reviewing) else null,
-            scoreChange = f.scoreChange.takeIf { f.stage == ReviewStage.Outcome },
-        )
+        GamePhase.FinalReview -> {
+            val revealed = f.answers.getValue(f.reviewing).takeUnless { f.stage == ReviewStage.Name }
+            Panel.FinalReview(
+                player = findPlayer(f.reviewing)!!.name,
+                answer = revealed?.takeIf { it.point == null }?.let {
+                    it.optionId?.let(::optionText) ?: it.text.ifBlank { "No answer" }
+                },
+                image = revealed?.point?.let { submitted ->
+                    val target = checkNotNull(currentQuestion).answer as Answer.Point
+                    ShownItem(target.image.toDisplayItem(), point = target.takeIf { host },
+                        submittedPoint = submitted, picture = picture)
+                },
+                stake = if (f.stage == ReviewStage.Outcome) f.stakes.getValue(f.reviewing) else null,
+                scoreChange = f.scoreChange.takeIf { f.stage == ReviewStage.Outcome },
+            )
+        }
         GamePhase.FinalAnswering, GamePhase.ShowingFinalAnswer -> null // Use the regular media panels.
     }
 }

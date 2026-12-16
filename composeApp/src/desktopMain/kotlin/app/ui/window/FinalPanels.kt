@@ -64,6 +64,11 @@ internal fun FinalReviewPanel(panel: Panel.FinalReview) = FinalCard {
     val sizes = LocalPanelSizes.current
     Text(panel.player, fontSize = sizes.timer, fontWeight = FontWeight.Bold, color = Palette.AccentGold,
         textAlign = TextAlign.Center)
+    panel.image?.let {
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            ShownImage(it, sizes.body)
+        }
+    }
     panel.answer?.let {
         Text(
             it, Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),

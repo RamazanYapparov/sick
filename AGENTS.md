@@ -16,6 +16,7 @@ For a Windows release, follow [docs/releasing.md](docs/releasing.md) for version
 node --test server/src/test/js/phone.test.cjs
 ./gradlew :composeApp:run
 ./gradlew :composeApp:packagePortableExe   # Windows only: one self-contained sick.exe (see README)
+./gradlew :composeApp:packagePortableMac   # Apple Silicon only: sick.app in sick-macos-arm64.zip
 ```
 
 **From WSL:** every module needs a JDK 21 toolchain, which is installed only on Windows, and Gradle on `/mnt/c` fails with I/O errors. Run the Windows wrapper instead: `cmd.exe /c "gradlew.bat :core:test --console=plain"`. Test reports land in `<module>/build/test-results/`.

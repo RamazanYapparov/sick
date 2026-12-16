@@ -1,5 +1,5 @@
 <configuration>
-    <property name="LOG_DIR" value="${user.dir}/logs" />
+    <property name="LOG_DIR" value="${sick.log.dir:-${user.dir}/logs}" />
 
     <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <file>${LOG_DIR}/sick.log</file>

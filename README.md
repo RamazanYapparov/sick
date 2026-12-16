@@ -259,6 +259,27 @@ This writes `composeApp\build\compose\binaries\main\portable\sick.exe`, one file
 
 On Windows, Gradle downloads and checks a pinned libVLC build (`vlcVersion` in `composeApp/build.gradle.kts`). The app loads that libVLC in `run` and in packaged builds, not an installed VLC.
 
+## Portable macOS app for Apple Silicon
+
+Unzip `sick-macos-arm64.zip` and double-click `sick.app`. You can move the app
+to another folder. Java and libVLC are included. Logs go to
+`~/Library/Logs/sick/sick.log`. The local build has an ad hoc signature.
+Gatekeeper may block copies downloaded from the internet until the release
+is signed with Developer ID and notarized by Apple.
+
+Build on an Apple Silicon Mac with an ARM64 JDK 21 available to Gradle.
+
+```bash
+./gradlew :composeApp:packagePortableMac
+```
+
+Gradle downloads the pinned VideoLAN disk image, verifies its SHA-256 and
+mounts it read-only to copy the libraries and plugins. The app and archive
+are under `composeApp/build/compose/binaries/main/` in `app/sick.app` and
+`portable/sick-macos-arm64.zip`. To test the archive, unzip it in a different
+folder, play a Pack containing audio and video and check the
+`MediaPlayerFactory ready` log entry for a path inside `sick.app`.
+
 ## License
 
-sick is licensed under the GNU General Public License, version 3 (`LICENSE`). Packaged builds include libVLC, vlcj and other third-party components. Their licences and source code links are in `THIRD-PARTY-NOTICES.md`, which goes into every package together with `LICENSE` and VLC's `COPYING.txt`. A release that ships `sick.exe` must come with this repository's source code at the release tag. GitHub's release page attaches it automatically.
+sick is licensed under the GNU General Public License, version 3 (`LICENSE`). Portable builds include libVLC, vlcj and other third-party components. Their licences and source code links are in `THIRD-PARTY-NOTICES.md`, which goes into every portable package together with `LICENSE` and VLC's `COPYING.txt`. A release that ships `sick.exe` or `sick.app` must come with this repository's source code at the release tag. GitHub's release page attaches it automatically.

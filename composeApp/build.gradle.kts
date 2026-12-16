@@ -61,12 +61,22 @@ tasks.withType<JavaExec>().matching { it.name == "run" }.configureEach {
     }
 }
 
-// Files copied into <app>/resources: legal notices for every platform, libVLC for Windows.
+val isWindows = System.getProperty("os.name").startsWith("Windows")
+val isAppleSilicon = System.getProperty("os.name").startsWith("Mac") &&
+    System.getProperty("os.arch") in setOf("aarch64", "arm64")
+
+// Legal notices for every platform and native libVLC for the supported targets.
 val appResources = layout.buildDirectory.dir("app-resources")
 
 compose.desktop {
     application {
         mainClass = "MainKt"
+        if (isAppleSilicon) {
+            // jpackage otherwise uses the Gradle daemon's JDK, which may differ from the toolchain.
+            javaHome = javaToolchains.launcherFor {
+                languageVersion.set(JavaLanguageVersion.of(21))
+            }.get().metadata.installationPath.asFile.absolutePath
+        }
 
         jvmArgs(
             "--add-opens", "java.desktop/sun.awt=ALL-UNNAMED",
@@ -76,11 +86,11 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
-            packageName = "com.sick"
+            packageName = if (isAppleSilicon) "sick" else "com.sick"
+            macOS { bundleID = "com.sick" }
             packageVersion = "1.5.0"
             // jdeps (suggestRuntimeModules) finds all but java.naming, which logback's config loading needs.
             modules("java.instrument", "java.management", "java.naming", "java.sql", "jdk.unsupported")
-            // libVLC for Windows lands in <app>/resources/vlc; main() loads it from there.
             appResourcesRootDir.set(appResources)
         }
     }
@@ -88,8 +98,14 @@ compose.desktop {
 
 // libVLC, pinned and checksummed, so a packaged build never depends on an installed VLC.
 val vlcVersion = "3.0.24"
-val vlcSha256 = "fcf30850371ad10c9373cc4f0f4501e7dee49e3e9ae9f20c72fb2661a1ca6323"
-val vlcArchive = layout.buildDirectory.file("vlc/vlc-$vlcVersion-win64.zip")
+val vlcPlatform = if (isAppleSilicon) "macosx" else "win64"
+val vlcFile = if (isAppleSilicon) "vlc-$vlcVersion-arm64.dmg" else "vlc-$vlcVersion-win64.zip"
+val vlcSha256 = if (isAppleSilicon) {
+    "64a89d93cdd30b0e97131743e246373db82d6826ea882d265d46d74b136da2b7"
+} else {
+    "fcf30850371ad10c9373cc4f0f4501e7dee49e3e9ae9f20c72fb2661a1ca6323"
+}
+val vlcArchive = layout.buildDirectory.file("vlc/$vlcFile")
 
 fun File.sha256(): String = inputStream().use { input ->
     val digest = MessageDigest.getInstance("SHA-256")
@@ -103,7 +119,7 @@ fun File.sha256(): String = inputStream().use { input ->
 }
 
 val downloadVlc by tasks.registering {
-    description = "Downloads the pinned libVLC build for Windows."
+    description = "Downloads the pinned libVLC build for $vlcPlatform."
     inputs.property("sha256", vlcSha256)
     outputs.file(vlcArchive)
     doLast {
@@ -111,7 +127,7 @@ val downloadVlc by tasks.registering {
         // A build script change reruns this task; an archive that already checks out is kept.
         if (archive.isFile && archive.sha256() == vlcSha256) return@doLast
         archive.parentFile.mkdirs()
-        val url = URI("https://download.videolan.org/pub/videolan/vlc/$vlcVersion/win64/vlc-$vlcVersion-win64.zip").toURL()
+        val url = URI("https://download.videolan.org/pub/videolan/vlc/$vlcVersion/$vlcPlatform/$vlcFile").toURL()
         // The mirror sometimes ends the stream early without an error; the checksum catches it.
         val attempts = 3
         for (attempt in 1..attempts) {
@@ -128,6 +144,7 @@ val downloadVlc by tasks.registering {
 // libvlc, libvlccore, VLC's licence and the plugins, minus those the app never uses:
 // GUI, stream and access output, discovery, visualization, DVD/VCD access and the encoders.
 val prepareVlc by tasks.registering(Sync::class) {
+    onlyIf { isWindows }
     description = "Unpacks libVLC into the app resources for Windows."
     dependsOn(downloadVlc)
     from(zipTree(vlcArchive)) {
@@ -157,6 +174,18 @@ val prepareVlc by tasks.registering(Sync::class) {
     into(appResources.map { it.dir("windows/vlc") })
 }
 
+val prepareMacVlc by tasks.registering(Exec::class) {
+    description = "Extracts libVLC for Apple Silicon from the verified VideoLAN disk image."
+    onlyIf { isAppleSilicon }
+    dependsOn(downloadVlc)
+    val source = layout.projectDirectory.dir("packaging/macos")
+    val output = appResources.map { it.dir("macos-arm64/vlc") }
+    inputs.dir(source)
+    inputs.file(vlcArchive)
+    outputs.dir(output)
+    commandLine("/bin/sh", source.file("prepare-vlc.sh"), vlcArchive.get(), output.get())
+}
+
 // The project's licence and the third-party notices go with every packaged build.
 val prepareLegalNotices by tasks.registering(Sync::class) {
     description = "Copies LICENSE and THIRD-PARTY-NOTICES.md into the app resources."
@@ -165,7 +194,11 @@ val prepareLegalNotices by tasks.registering(Sync::class) {
 }
 
 // The Compose plugin registers its tasks after this script runs.
-tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(prepareVlc, prepareLegalNotices) }
+tasks.matching { it.name == "prepareAppResources" }.configureEach {
+    dependsOn(prepareLegalNotices)
+    if (isWindows) dependsOn(prepareVlc)
+    if (isAppleSilicon) dependsOn(prepareMacVlc)
+}
 
 // One sick.exe that carries the whole app image: see packaging/windows/PortableLauncher.cs.
 val portableDir = layout.buildDirectory.dir("compose/binaries/main/portable")
@@ -183,7 +216,7 @@ val zipPortablePayload by tasks.registering(Zip::class) {
 val packagePortableExe by tasks.registering(Exec::class) {
     group = "compose desktop"
     description = "Builds a single self-contained sick.exe for Windows."
-    onlyIf("Windows only") { System.getProperty("os.name").startsWith("Windows") }
+    onlyIf("Windows only") { isWindows }
     val launcherSource = layout.projectDirectory.file("packaging/windows/PortableLauncher.cs")
     val payload = zipPortablePayload.flatMap { it.archiveFile }
     val payloadInfo = portableWork.map { it.file("payload.txt") }
@@ -207,5 +240,30 @@ val packagePortableExe by tasks.registering(Exec::class) {
             "/resource:${payloadInfo.get().asFile},payload.txt",
             launcherSource.asFile.path,
         )
+    }
+}
+
+// ditto preserves the launcher permissions and runtime symlinks on macOS.
+val packagePortableMac by tasks.registering(Exec::class) {
+    group = "compose desktop"
+    description = "Builds sick.app with Java and libVLC for Apple Silicon and archives it for distribution."
+    if (!isAppleSilicon) {
+        onlyIf("Requires macOS and an ARM64 JDK") { false }
+        return@registering
+    }
+    val image = tasks.named<AbstractJPackageTask>("createDistributable").flatMap { task ->
+        task.destinationDir.map { it.dir("sick.app") }
+    }
+    val zip = portableDir.map { it.file("sick-macos-arm64.zip") }
+    inputs.dir(image)
+    outputs.file(zip)
+    doFirst {
+        val app = image.get().asFile
+        val vlc = app.resolve("Contents/app/resources/vlc")
+        check(app.resolve("Contents/MacOS/sick").canExecute())
+        check(app.resolve("Contents/runtime/Contents/Home/lib/server/libjvm.dylib").isFile)
+        check(vlc.resolve("lib/libvlc.dylib").isFile && vlc.resolve("lib/libvlccore.dylib").isFile)
+        check(vlc.resolve("plugins/libavcodec_plugin.dylib").isFile)
+        commandLine("/usr/bin/ditto", "-c", "-k", "--keepParent", app, zip.get())
     }
 }

@@ -17,8 +17,8 @@ private val logger = KotlinLogging.logger {}
  * Must be initialised exactly once on application startup, **before** the
  * first call to [get], by invoking [initialize]. The optional [nativePath]
  * should point to a directory containing the libVLC native libraries
- * (libvlc.dll / libvlc.dylib / libvlc.so.*) plus the `plugins/`
- * subfolder. The path is published via the `jna.library.path` system
+ * (libvlc.dll / libvlc.dylib / libvlc.so.*). The path is published
+ * via the `jna.library.path` system
  * property so JNA picks it up when libVLC is loaded.
  *
  * On initialisation a [NativeLog] is also configured so that native

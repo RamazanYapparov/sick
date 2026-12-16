@@ -1,10 +1,11 @@
 # Third-party notices
 
-sick is licensed under the GNU General Public License, version 3 (see `LICENSE`). The Windows build (`sick.exe`, made by `:composeApp:packagePortableExe`) also carries the components below. Their licences and source code are listed here. In a packaged build, this file, `LICENSE` and VLC's own licence (`vlc/COPYING.txt`) are in the app's `resources` folder.
+sick is licensed under the GNU General Public License, version 3 (see `LICENSE`). The portable Windows and Apple Silicon builds also carry the components below. Their licences and source code are listed here. This file, `LICENSE` and VLC's licence (`vlc/COPYING.txt`) are in the app's `resources` folder (`sick.app/Contents/app/resources` on macOS).
 
 ## VLC (libVLC 3.0.24)
 
-- Files: `resources/vlc/libvlc.dll`, `libvlccore.dll` and `plugins/`, taken unchanged from VideoLAN's `vlc-3.0.24-win64.zip`. Plugins the app never uses (GUI, stream output, access output, service discovery, visualization, DVD/VCD access and the x264, x265 and TwoLAME encoders) are left out.
+- Windows uses `resources/vlc/libvlc.dll`, `libvlccore.dll` and `plugins/`, taken unchanged from VideoLAN's `vlc-3.0.24-win64.zip`. Plugins the app never uses (GUI, stream output, access output, service discovery, visualization, DVD/VCD access and the x264, x265 and TwoLAME encoders) are left out.
+- Apple Silicon uses `resources/vlc/lib/libvlc.dylib`, `libvlccore.dylib` and the native plugins in `resources/vlc/plugins/` from VideoLAN's [vlc-3.0.24-arm64.dmg](https://download.videolan.org/pub/videolan/vlc/3.0.24/macosx/vlc-3.0.24-arm64.dmg). The VLC desktop interface plugin is omitted.
 - Licence: libVLC and libvlccore are under the GNU LGPL version 2.1 or later. VLC as a whole, and some of its plugins (such as faad and postproc), are under the GNU GPL version 2 or later. See `resources/vlc/COPYING.txt`.
 - Source code: <https://download.videolan.org/pub/videolan/vlc/3.0.24/vlc-3.0.24.tar.xz>. Source code of the libraries VLC is built with (contribs): <https://download.videolan.org/pub/videolan/contrib/>.
 - Project: <https://www.videolan.org/>

@@ -1,54 +1,95 @@
-# Releasing sick for Windows
+# Releasing sick
 
-Use one PowerShell 7.4+ session at the repository root on Windows x64.
-Have JDK 21, the .NET Framework 4 compiler, Node.js, Git and an authenticated
-GitHub CLI (`gh`) available. The [build script](../composeApp/build.gradle.kts)
-downloads and checks libVLC. See the [README](../README.md#portable-windows-exe)
-for how the portable launcher works.
+## Publish from a tag
 
-## 1. Choose the version
+[Release](../.github/workflows/release.yml) runs on a new SemVer tag pushed
+to GitHub. The tagged commit must include the workflow. The repository's
+existing tags use `vX.Y.Z`. Bare `X.Y.Z` also works. Choose one tag per version.
+
+Review the changes, the [third-party notices](../THIRD-PARTY-NOTICES.md)
+and the commit subjects before tagging. For example, from a clean `master`
+with the intended commits and an unused version, run
+
+```bash
+git fetch origin --tags
+git status --short --branch
+git log --oneline v1.5.0..HEAD
+git tag -a v1.6.0 -m "sick 1.6.0"
+git push --atomic origin master refs/tags/v1.6.0
+```
+
+Pushing just the tag also works if the commit is already on GitHub. No
+version edit or separate release command is needed. The workflow uses the
+repository's built-in token. Only the publication job needs `contents: write`.
+
+- The release title uses the full version without the optional `v`.
+  A tag like `v1.6.0-rc.1` creates a GitHub pre-release and leaves Latest
+  unchanged. Build metadata such as `+build.7` is kept in the release title.
+- Both launchers keep the full version as `sick.version`. The numeric
+  `jpackage` version uses `MAJOR.MINOR.PATCH`. To meet the macOS and MSI
+  requirements, the workflow clamps major to 1–255, minor to 0–255 and
+  patch to 0–65535. The GitHub version stays unchanged.
+- Release notes list commit subjects in chronological order since the nearest
+  reachable earlier stable SemVer tag. For a pre-release, earlier pre-release
+  tags also count. Without a matching tag, the full history is used.
+- Windows x64 and Apple Silicon runners each run the JVM and phone tests,
+  build their portable package and check its version. The Mac job also
+  extracts the ZIP and checks the ad hoc signature. The workflow does not
+  notarize the app or launch the interactive game.
+
+## Release files and verification
+
+Once both builds succeed, the publication job checks that the tag still
+points at the tested commit and publishes six assets.
+
+| File | Contents |
+| --- | --- |
+| `sick.exe` | Windows x64 portable launcher with Java and libVLC |
+| `sick-macos-arm64.zip` | Apple Silicon `sick.app` with Java and libVLC |
+| `LICENSE` | Project licence |
+| `THIRD-PARTY-NOTICES.md` | Dependency notices and source links |
+| `VLC-COPYING.txt` | VLC licence |
+| `SHA256SUMS.txt` | SHA-256 hashes of the five files above |
+
+The job compares the uploaded digests with the local hashes for all six
+assets. GitHub provides **Source code** archives from the release tag.
+Keep published tags fixed. For manual checks, download the five files and
+the checksum list into one directory and run `shasum -a 256 -c SHA256SUMS.txt`.
+Test a Pack with audio and video, both windows, a phone joining and a Buzz
+during a Buzz Window. See the [phone protocol](phone-protocol.md).
+
+If a build fails, rerun the failed jobs from Actions. If publication fails,
+check the release page first. An interrupted upload can leave a draft.
+Review its assets and complete or remove that draft before retrying. A
+verification failure after publication requires inspecting the published
+release. The workflow never replaces an existing release.
+
+## Local builds
+
+For Apple Silicon, see the [macOS instructions](../README.md#portable-macos-app-for-apple-silicon).
+Append `-PreleaseVersion=1.6.0` to reproduce a particular package version.
+For a pre-release pass both values, e.g. `-PreleaseVersion=1.6.0-rc.1 -PnativeVersion=1.6.0`.
+
+For Windows x64, use one PowerShell 7.4+ session at the repository root
+with JDK 21, the .NET Framework 4 compiler and Node.js. The following steps
+only prepare the Windows files and their local checksums. They do not publish.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-$repo = 'RamazanYapparov/sick'
-git remote get-url origin
-git fetch origin --tags
-git status --short --branch
-$previous = gh release view --repo $repo --json tagName --jq .tagName
-git log --oneline "${previous}..HEAD"
-gh release list --repo $repo --limit 5
-```
-
-Check that `origin` points to the intended repository and that `master` is clean,
-up to date and contains the intended changes. Review any local commits before
-pushing. Use the requested version, or follow the previous releases for a feature
-update (for example, 1.3.0 → 1.4.0). Check for an existing tag or draft before
-starting a new release.
-
-Set `packageVersion` in `composeApp/build.gradle.kts` to the new number without
-the `v`. Check [third-party notices](../THIRD-PARTY-NOTICES.md) if dependencies
-changed. Include any necessary notice updates in the source before building.
-
-```powershell
-$build = Get-Content composeApp/build.gradle.kts -Raw
-if ($build -notmatch 'packageVersion\s*=\s*"(\d+\.\d+\.\d+)"') { throw 'Expected X.Y.Z' }
-$version = $Matches[1]
+$version = '1.6.0'
 $tag = "v$version"
-if (git tag --list $tag) { throw "Tag $tag already exists" }
-git diff --check
-git diff
 ```
 
-## 2. Test and build
+### Test and build
 
 ```powershell
-.\gradlew.bat :core:test :server:test :siq:test :composeApp:desktopTest :composeApp:packagePortableExe --console=plain
+.\gradlew.bat "-PreleaseVersion=$version" :core:test :server:test :siq:test :composeApp:desktopTest :composeApp:packagePortableExe --console=plain
 node --test server/src/test/js/phone.test.cjs
 ```
 
 Stop on failure. Gradle writes test results to `<module>/build/test-results/`.
-Check that the packaged version matches the intended tag.
+Check that the packaged version matches the requested version.
 
 ```powershell
 $main = 'composeApp/build/compose/binaries/main'
@@ -58,7 +99,7 @@ if ((Get-Content "$app/com.sick.cfg") -notcontains "java-options=-Djpackage.app-
 }
 ```
 
-## 3. Prepare the five release assets
+### Stage the Windows files locally
 
 Use a fresh directory under the ignored `build/releases/` tree. Copy the
 licences from the app image that went into the executable.
@@ -73,8 +114,6 @@ $sums = foreach ($name in $files) {
     (Get-FileHash "$out/$name" -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $name
 }
 [IO.File]::WriteAllText("$out/SHA256SUMS.txt", ($sums -join "`n") + "`n", [Text.Encoding]::ASCII)
-$assets = $files + 'SHA256SUMS.txt'
-$paths = $assets | ForEach-Object { Join-Path $out $_ }
 Get-Content "$out/SHA256SUMS.txt"
 ```
 
@@ -85,69 +124,7 @@ a Buzz during a Buzz Window. See the [phone protocol](phone-protocol.md)
 for connection checks. If a game is running, leave it alone. Record any
 skipped checks or tests run separately on another port.
 
-Write `$out/release-notes.md` in English. Use [v1.4.0](https://github.com/RamazanYapparov/sick/releases/tag/v1.4.0)
-as an example. Cover user-visible changes since `$previous`, the Windows x64
-download with bundled Java and libVLC, licence files, the source tag, the build
-command and checks actually performed. Link the full changelog at
-`https://github.com/RamazanYapparov/sick/compare/<previous>...<tag>`.
-The notes become the release description. Upload only the five files in `$paths`.
-
-**For a local build, stop here.** Copy to the Desktop only when requested (step 6).
-
-## 4. Publish on GitHub
-
-For an authorized release from `master`, review the diff again. The usual
-version commit changes only `packageVersion`. Commit any related source or
-notice changes before this step. If build inputs changed, rebuild and restage.
-
-```powershell
-git status --short --branch
-git diff -- composeApp/build.gradle.kts
-Get-Content "$out/release-notes.md"
-```
-
-```powershell
-if ((git branch --show-current) -ne 'master') { throw 'Expected master' }
-git commit -m "build: version $version" -- composeApp/build.gradle.kts
-if (git status --porcelain) { throw 'Check remaining changes before tagging' }
-git tag -a $tag -m "sick $version" HEAD
-git push --atomic origin HEAD:refs/heads/master "refs/tags/$tag"
-gh release create $tag --repo $repo --verify-tag --title "sick $version" --notes-file "$out/release-notes.md" --latest @paths
-```
-
-For a draft with an authorized tag push, replace `--latest` with `--draft`.
-After a timeout, check `git ls-remote origin`, `gh release list --repo $repo`
-and `gh release view $tag --repo $repo` before retrying. Resume from the last
-successful step. Upload missing files to an existing draft with
-`gh release upload`. Publish a completed draft with
-`gh release edit $tag --repo $repo --draft=false --latest` when authorized.
-Keep published tags fixed.
-
-## 5. Verify the published release
-
-```powershell
-git rev-parse "$tag^{commit}"
-git ls-remote origin refs/heads/master "refs/tags/$tag^{}"
-$release = gh api "repos/$repo/releases/latest" | ConvertFrom-Json
-if ($release.tag_name -ne $tag -or $release.assets.Count -ne $assets.Count) {
-    throw 'Check Latest and the release asset list'
-}
-foreach ($name in $assets) {
-    $asset = $release.assets | Where-Object name -eq $name
-    $hash = (Get-FileHash "$out/$name" -Algorithm SHA256).Hash
-    if ($asset.state -ne 'uploaded' -or $asset.digest -ne "sha256:$hash") {
-        throw "Check upload of $name"
-    }
-}
-$release.html_url
-```
-
-Compare the local tag commit with the remote tag and the pushed `master`.
-Check the notes and both **Source code** archives on the release page.
-The [licence section](../README.md#license) requires the corresponding source
-at the release tag. GitHub provides those archives automatically.
-
-## 6. Optional Desktop copy
+### Optional Desktop copy
 
 When requested, copy the same staged executable to the Windows Desktop.
 The command replaces an existing `sick.exe`. A running instance keeps using

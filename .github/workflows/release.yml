@@ -1,0 +1,146 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+      - '[0-9]*.[0-9]*.[0-9]*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      native: ${{ steps.tag.outputs.native }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+      commit: ${{ steps.tag.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: tag
+        name: Check SemVer and collect commit subjects
+        run: python3 .github/scripts/release.py "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.tag.outputs.version != ''
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+          overwrite: true
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.version != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            wrapper: gradlew.bat
+            task: packagePortableExe
+          - runner: macos-15
+            wrapper: gradlew
+            task: packagePortableMac
+    runs-on: ${{ matrix.runner }}
+    env:
+      PACKAGE_VERSION: ${{ needs.prepare.outputs.native }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: liberica
+          java-version: '21'
+          cache: gradle
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Test phone client
+        run: node --test server/src/test/js/phone.test.cjs
+      - name: Test and package
+        run: >-
+          ./${{ matrix.wrapper }} --console=plain
+          "-PreleaseVersion=${{ needs.prepare.outputs.version }}"
+          "-PnativeVersion=${{ needs.prepare.outputs.native }}"
+          :core:test :server:test :siq:test :composeApp:desktopTest :composeApp:${{ matrix.task }}
+      - name: Check Windows application version
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $main = 'composeApp/build/compose/binaries/main'
+          $config = Get-Content "$main/app/com.sick/app/com.sick.cfg"
+          if ($config -cnotcontains "java-options=-Djpackage.app-version=$env:PACKAGE_VERSION" -or
+              $config -cnotcontains "java-options=-Dsick.version=$env:VERSION") {
+            throw 'Packaged version mismatch'
+          }
+          New-Item -ItemType Directory -Path dist
+          Copy-Item "$main/portable/sick.exe" dist/
+      - name: Check Apple Silicon archive and collect licences
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir dist
+          cp composeApp/build/compose/binaries/main/portable/sick-macos-arm64.zip dist/
+          ditto -x -k dist/sick-macos-arm64.zip "$RUNNER_TEMP/check"
+          app="$RUNNER_TEMP/check/sick.app"
+          codesign --verify --deep --strict "$app"
+          lipo "$app/Contents/MacOS/sick" -verify_arch arm64
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$PACKAGE_VERSION"
+          grep -Fxq "java-options=-Dsick.version=$VERSION" "$app/Contents/app/sick.cfg"
+          resources="$app/Contents/app/resources"
+          cp "$resources/LICENSE" "$resources/THIRD-PARTY-NOTICES.md" dist/
+          cp "$resources/vlc/COPYING.txt" dist/VLC-COPYING.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.runner }}
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Publish and verify release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$COMMIT"
+          files=(sick.exe sick-macos-arm64.zip LICENSE THIRD-PARTY-NOTICES.md VLC-COPYING.txt)
+          for file in "${files[@]}" release-notes.md; do test -s "$file"; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          files+=(SHA256SUMS.txt)
+          flags=()
+          if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease --latest=false); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "sick $VERSION" \
+            --notes-file release-notes.md "${flags[@]}" "${files[@]}"
+          gh api "repos/$GH_REPO/releases/tags/$GITHUB_REF_NAME" \
+            --jq '.assets[] | select(.state == "uploaded") | "\(.digest | sub("^sha256:"; ""))  \(.name)"' \
+            | sort > uploaded.txt
+          sha256sum "${files[@]}" | sort | diff -u uploaded.txt -

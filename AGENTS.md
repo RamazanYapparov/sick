@@ -6,7 +6,7 @@ Domain terms (Shared Display, Buzz, Buzz Window, Reaction Time, Late Buzz, Host 
 
 ## Build & test
 
-For a Windows release, follow [docs/releasing.md](docs/releasing.md) for versioning, tests, packaging, GitHub publication and verification.
+For releases, follow [docs/releasing.md](docs/releasing.md). Pushing a new SemVer tag triggers tests, both portable builds and GitHub publication.
 
 ```bash
 ./gradlew :core:test

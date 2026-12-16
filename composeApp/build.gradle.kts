@@ -64,6 +64,7 @@ tasks.withType<JavaExec>().matching { it.name == "run" }.configureEach {
 val isWindows = System.getProperty("os.name").startsWith("Windows")
 val isAppleSilicon = System.getProperty("os.name").startsWith("Mac") &&
     System.getProperty("os.arch") in setOf("aarch64", "arm64")
+val releaseVersion = providers.gradleProperty("releaseVersion").getOrElse("1.5.0")
 
 // Legal notices for every platform and native libVLC for the supported targets.
 val appResources = layout.buildDirectory.dir("app-resources")
@@ -79,6 +80,7 @@ compose.desktop {
         }
 
         jvmArgs(
+            "-Dsick.version=$releaseVersion",
             "--add-opens", "java.desktop/sun.awt=ALL-UNNAMED",
             "--add-opens", "java.desktop/sun.lwawt=ALL-UNNAMED",
             "--add-opens", "java.desktop/sun.lwawt.macosx=ALL-UNNAMED",
@@ -88,7 +90,8 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = if (isAppleSilicon) "sick" else "com.sick"
             macOS { bundleID = "com.sick" }
-            packageVersion = "1.5.0"
+            // The launchers keep the full SemVer even when jpackage needs a numeric version.
+            packageVersion = providers.gradleProperty("nativeVersion").getOrElse(releaseVersion)
             // jdeps (suggestRuntimeModules) finds all but java.naming, which logback's config loading needs.
             modules("java.instrument", "java.management", "java.naming", "java.sql", "jdk.unsupported")
             appResourcesRootDir.set(appResources)

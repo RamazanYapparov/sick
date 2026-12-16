@@ -280,6 +280,12 @@ are under `composeApp/build/compose/binaries/main/` in `app/sick.app` and
 folder, play a Pack containing audio and video and check the
 `MediaPlayerFactory ready` log entry for a path inside `sick.app`.
 
+## Releases
+
+Pushing a new SemVer tag such as `v1.6.0` runs the tests and publishes both
+portable builds, licences and checksums on GitHub. See the [release guide](docs/releasing.md)
+for tagging, pre-releases and verification.
+
 ## License
 
 sick is licensed under the GNU General Public License, version 3 (`LICENSE`). Portable builds include libVLC, vlcj and other third-party components. Their licences and source code links are in `THIRD-PARTY-NOTICES.md`, which goes into every portable package together with `LICENSE` and VLC's `COPYING.txt`. A release that ships `sick.exe` or `sick.app` must come with this repository's source code at the release tag. GitHub's release page attaches it automatically.

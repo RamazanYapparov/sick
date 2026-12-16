@@ -1,6 +1,11 @@
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import app.session.DesktopSessionController
 import app.state.AudioPlaybackState
 import app.state.SharedDisplayView
@@ -43,12 +48,23 @@ fun SharedDisplayApp(
             onBackground = Palette.ThemeOnBackground,
         )
     ) {
-        CompositionLocalProvider(LocalPanelSizes provides PanelSizes.SharedDisplay) {
-            SharedDisplayScreen(
-                view = view,
-                audioPlayback = audioPlayback,
-                onMediaEnded = onMediaEnded,
-            )
+        BoxWithConstraints {
+            // Scale text and spacing together so the score row leaves room for media.
+            val scale = minOf(maxWidth / 1280.dp, maxHeight / 720.dp).coerceAtLeast(0.5f)
+            val density = LocalDensity.current
+            val displayDensity = remember(density, scale) {
+                Density(density.density * scale, density.fontScale)
+            }
+            CompositionLocalProvider(
+                LocalDensity provides displayDensity,
+                LocalPanelSizes provides PanelSizes.SharedDisplay,
+            ) {
+                SharedDisplayScreen(
+                    view = view,
+                    audioPlayback = audioPlayback,
+                    onMediaEnded = onMediaEnded,
+                )
+            }
         }
     }
 }

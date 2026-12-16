@@ -53,6 +53,14 @@ tasks.withType<Test>().configureEach {
     useJUnitPlatform()
 }
 
+// JavaExec runs in composeApp. Resolve a Pack relative to the caller without moving the logs.
+tasks.withType<JavaExec>().matching { it.name == "run" }.configureEach {
+    val invocationDir = gradle.startParameter.currentDir
+    doFirst {
+        args?.singleOrNull()?.let { setArgs(listOf(invocationDir.resolve(it).absolutePath)) }
+    }
+}
+
 // Files copied into <app>/resources: legal notices for every platform, libVLC for Windows.
 val appResources = layout.buildDirectory.dir("app-resources")
 

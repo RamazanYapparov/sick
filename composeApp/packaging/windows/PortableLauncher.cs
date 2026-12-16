@@ -16,11 +16,17 @@ static class PortableLauncher
     const string CompleteMarker = ".complete";
 
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
         try
         {
-            return Run();
+            if (args.Length > 1)
+            {
+                MessageBox.Show("Expected one Pack path. Put paths containing spaces in quotes.", "sick");
+                return 1;
+            }
+            // Resolve before switching the child's working directory to the log folder.
+            return Run(args.Length == 0 ? null : Path.GetFullPath(args[0]));
         }
         catch (Exception e)
         {
@@ -29,7 +35,7 @@ static class PortableLauncher
         }
     }
 
-    static int Run()
+    static int Run(string pack)
     {
         Assembly self = Assembly.GetExecutingAssembly();
         // payload.txt: the payload's SHA-256 on the first line, the app launcher's file name on the second.
@@ -49,6 +55,7 @@ static class PortableLauncher
         {
             UseShellExecute = false,
             WorkingDirectory = home,
+            Arguments = pack == null ? "" : "\"" + pack + "\"",
         };
         using (Process app = Process.Start(start))
         {

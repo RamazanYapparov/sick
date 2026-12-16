@@ -47,6 +47,7 @@ import kotlinx.coroutines.withContext
 import java.awt.Desktop
 import java.awt.EventQueue
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.util.UUID
 
@@ -56,6 +57,7 @@ class DesktopSessionController(
     private val scope: CoroutineScope,
     private val port: Int = 8080,
     private val packHistory: PackHistory = PackHistory(),
+    startupArgs: Array<String> = emptyArray(),
 ) {
     /** The loaded pack; its extracted media live until it is closed. */
     private var openedPack: OpenedPack? = null
@@ -89,7 +91,20 @@ class DesktopSessionController(
     val audioPlayback = AudioPlaybackState()
 
     init {
-        server.start()
+        if (startupArgs.isNotEmpty()) {
+            val argument = startupArgs.singleOrNull()
+            if (argument.isNullOrBlank()) {
+                setError("Expected one Pack path. Put paths containing spaces in quotes.")
+            } else {
+                try {
+                    loadPack(Path.of(argument).toAbsolutePath())
+                } catch (error: InvalidPathException) {
+                    setError("Invalid Pack path: ${error.input}")
+                }
+            }
+        }
+        // A successful load already started the replacement session's server.
+        if (openedPack == null) server.start()
     }
 
     fun dispose() {

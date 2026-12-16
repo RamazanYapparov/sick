@@ -28,6 +28,24 @@ On Windows:
 .\gradlew.bat :composeApp:run
 ```
 
+To load a Pack directly into the lobby, pass its path at startup. Relative
+paths start in the directory where you run the command. For a path with
+spaces, keep the inner quotes in Gradle's `--args` value.
+
+```bash
+./gradlew :composeApp:run --args=test-board.siq
+./gradlew :composeApp:run --args='"My packs/Friday quiz.siq"'
+```
+
+On Windows with Gradle or the portable executable, use
+
+```powershell
+.\gradlew.bat :composeApp:run --args=test-board.siq
+.\sick.exe "C:\My packs\Friday quiz.siq"
+```
+
+If the Pack cannot be opened, the host can choose another one in the lobby.
+
 The app starts:
 
 - a `host` window for the operator

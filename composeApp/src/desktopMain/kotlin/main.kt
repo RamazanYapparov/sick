@@ -9,7 +9,7 @@ import app.ui.media.VlcSupport
 import java.nio.file.Path
 import kotlin.io.path.isDirectory
 
-fun main() {
+fun main(args: Array<String>) {
     // Must run before any vlcj component is touched (including ones
     // indirectly referenced from Compose). Windows builds carry libVLC in the
     // app resources (composeApp/build.gradle.kts); elsewhere the installed VLC is used.
@@ -20,7 +20,7 @@ fun main() {
 
     application {
         val scope = rememberCoroutineScope()
-        val controller = remember { DesktopSessionController(scope) }
+        val controller = remember { DesktopSessionController(scope, startupArgs = args) }
 
         DisposableEffect(controller) {
             onDispose {

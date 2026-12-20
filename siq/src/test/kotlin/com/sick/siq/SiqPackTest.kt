@@ -5,6 +5,7 @@ import com.sick.model.Content
 import com.sick.model.Content.Media.Source
 import com.sick.model.Package
 import com.sick.model.Question
+import com.sick.model.SecretVariant
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipEntry
@@ -138,7 +139,7 @@ class SiqPackTest {
 
     @Test
     fun `a question of an unknown type is left out instead of failing the pack`() {
-        val pack = open(question(100, text("Q")), question(1200, item(null, ""), type = "secretNoQuestion"))
+        val pack = open(question(100, text("Q")), question(1200, item(null, ""), type = "unknown"))
 
         assertEquals(listOf(100), pack.questions().map { it.price })
     }
@@ -226,7 +227,7 @@ class SiqPackTest {
     }
 
     @Test
-    fun `mixed packs skip private stakes and broken auctions without losing playable questions`() {
+    fun `mixed packs keep private stakes and skip broken auctions without losing playable questions`() {
         val pack = open(
             question(100, text("Q")),
             question(200, text("Q"), type = "stakeAll"),
@@ -238,9 +239,10 @@ class SiqPackTest {
             """<question price="800" type="stake"><scenario><atom>Q</atom></scenario></question>""",
             question(900, text("Q"), type = "stake"),
         )
-        assertEquals(listOf(100, 300, 900), pack.questions().map { it.price })
-        assertIs<Question.Type.Stake>(pack.questions()[1].type)
-        assertIs<Answer.Simple>(pack.questions()[2].answer)
+        assertEquals(listOf(100, 200, 300, 900), pack.questions().map { it.price })
+        assertIs<Question.Type.StakeAll>(pack.questions()[1].type)
+        assertIs<Question.Type.Stake>(pack.questions()[2].type)
+        assertIs<Answer.Simple>(pack.questions()[3].answer)
     }
 
     @Test
@@ -248,13 +250,16 @@ class SiqPackTest {
         fun theme(name: String, body: String) = """<theme name="$name"><questions>$body</questions></theme>"""
         val fallback = question(999, text("never promote"))
         val valid = listOf(null, "", "simple", "stakeAll", "forAll").mapIndexed { index, type ->
-            theme("Repeated", question(index, text("Q"), type = type) + fallback)
+            theme("Repeated", question(index, text("Q"), type = type,
+                params = """<param name="completionMode">firstCorrect</param>""") + fallback)
         }.joinToString("")
         val invalid = theme("", fallback) + theme("Empty", "") +
             theme("Missing", question(10, image("gone.png")) + fallback) +
             theme("Auction", question(11, text("Q"), type = "stake") + fallback) +
             theme("Legacy auction", legacyAuction("<atom>Q</atom>") + fallback) +
             theme("Unknown", question(12, text("Q"), type = "unknown") + fallback) +
+            listOf("noRisk", "forYourself", "sponsored", "secret", "secretPublicPrice", "secretNoQuestion", "cat", "bagcat")
+                .joinToString("") { theme("Special", question(12, text("Q"), type = it) + fallback) } +
             theme("No right answer", """<question><scenario><atom>Q</atom></scenario></question>""" + fallback) +
             theme("No prompt", question(13, "") + fallback)
         val spot = question(5, remoteImage("map"), "0.2,0.4", params = point(null))
@@ -268,10 +273,193 @@ class SiqPackTest {
         val pack = read(first + round("final", invalid) + last)
         assertEquals(listOf("Final", "Final"), pack.rounds.map { it.type.name })
         assertEquals((0..6).toList(), pack.questions().map { it.price })
+        pack.questions().forEach { assertEquals(Question.Type.Simple, it.type) }
         assertIs<Answer.Point>(pack.questions()[5].answer)
         assertEquals("One", assertIs<Answer.Select>(pack.questions()[6].answer).options.single().answer)
         val mixed = read(first + round("simple", theme("Regular", fallback)) + last)
         assertEquals(listOf("Final", "Simple", "Final"), mixed.rounds.map { it.type.name })
+    }
+
+    @Test
+    fun `no risk aliases and all legacy scenarios split at the first marker without leaking answer media`() {
+        val types = listOf(
+            "simple", "auction", "sponsored", "noRisk", "forYourself", "cat", "bagcat",
+            "secret", "secretPublicPrice", "forAll", "stakeAll",
+        )
+        val pack = open(*types.mapIndexed { index, type ->
+            legacy(
+                type = type, price = index + 1,
+                atoms = """<atom>Prompt</atom><atom type="marker"/>
+                    <atom type="image">@answer.png</atom><atom type="marker"/><atom>Explanation</atom>""",
+            )
+        }.toTypedArray(), files = mapOf("Images/answer.png" to "answer"))
+        val questions = pack.questions()
+        assertEquals(types.size, questions.size)
+        assertEquals(Question.Type.Simple, questions[0].type)
+        assertEquals(Question.Type.Stake, questions[1].type)
+        questions.subList(2, 5).forEach { assertEquals(Question.Type.NoRisk, it.type) }
+        questions.forEach { q ->
+            assertEquals(listOf(Content.Text("Prompt")), q.contents)
+            val answer = assertIs<Answer.Simple>(q.answer)
+            assertEquals(listOf("A"), answer.right)
+            assertEquals(Content.Type.Image, assertIs<Content.Media>(answer.contents.first()).type)
+            assertEquals(Content.Text("Explanation"), answer.contents.last())
+            assertEquals(2, answer.contents.size)
+        }
+        listOf("noRisk", "forYourself", "sponsored").forEach { type ->
+            assertEquals(Question.Type.NoRisk, open(question(100, text("Q"), type = type)).questions().single().type)
+        }
+    }
+
+    @Test
+    fun `secret variants read parameters by name and award only needs neither question nor answer`() {
+        val pack = open(
+            question(100, text("Q"), type = "secret", params = """
+                <param name="unrelated" type="numberSet"><numberSet minimum="1" maximum="2" step="1"/></param>
+                <param name="theme">Override</param>
+                <param name="price" type="numberSet"><numberSet minimum="150" maximum="450" step="100"/></param>
+                <param name="selectionMode">any</param>"""),
+            question(200, text("Q"), type = "secretPublicPrice", params = """<param name="theme"> </param>"""),
+            """<question price="300" type="secretNoQuestion"><params>
+                <param name="price" type="numberSet"><numberSet minimum="600" maximum="600"/></param>
+                </params></question>""",
+        )
+        val types = pack.questions().map { assertIs<Question.Type.Secret>(it.type) }
+        assertEquals(listOf(SecretVariant.Ordinary, SecretVariant.PublicPrice, SecretVariant.NoQuestion), types.map { it.variant })
+        assertEquals("Override", types[0].themeOverride)
+        assertEquals(false, types[0].exceptCurrent)
+        assertEquals(Question.Type.Secret.PricingRule(150, 450, 100), types[0].pricingRule)
+        assertEquals(null, types[1].themeOverride)
+        assertEquals(true, types[1].exceptCurrent)
+        assertEquals(null, types[1].pricingRule)
+        assertEquals(Question.Type.Secret.PricingRule(600, 600, 0), types[2].pricingRule)
+        assertEquals(emptyList(), pack.questions()[2].contents)
+        assertEquals(Answer.Simple(emptyList(), emptyList()), pack.questions()[2].answer)
+    }
+
+    @Test
+    fun `legacy cat and bagcat preserve nested theme self knows and cost parameters`() {
+        val pack = open(
+            legacy("cat", 100, params = """<param name="theme">Legacy</param><param name="cost">250</param>"""),
+            legacy("bagcat", 200, params = """<param name="knows">before</param><param name="self">true</param>
+                <param name="cost">[150;450]/100</param>"""),
+            legacy("bagcat", 300, params = """<param name="knows">after</param><param name="self">false</param>
+                <param name="cost">[200;800]</param>"""),
+            legacy("bagcat", 400, params = """<param name="knows">never</param><param name="cost">0</param>""",
+                atoms = "", right = ""),
+        )
+        val types = pack.questions().map { assertIs<Question.Type.Secret>(it.type) }
+        assertEquals(listOf(SecretVariant.Ordinary, SecretVariant.PublicPrice, SecretVariant.Ordinary, SecretVariant.NoQuestion), types.map { it.variant })
+        assertEquals(listOf(true, false, true, true), types.map { it.exceptCurrent })
+        assertEquals("Legacy", types[0].themeOverride)
+        assertEquals(listOf(
+            Question.Type.Secret.PricingRule(250, 250, 0),
+            Question.Type.Secret.PricingRule(150, 450, 100),
+            Question.Type.Secret.PricingRule(200, 800, 0),
+            Question.Type.Secret.PricingRule(0, 0, 0),
+        ), types.map { it.pricingRule })
+        assertEquals(Answer.Simple(emptyList(), emptyList()), pack.questions().last().answer)
+    }
+
+    @Test
+    fun `invalid secret ranges leave modern and legacy playable neighbors intact`() {
+        val legacyCosts = listOf("-1", "[450;150]", "[150;450]/-1", "[a;450]", "[0;999999999999999]", "[1;2]/999999999999", "150;450", "")
+        val modernRanges = listOf(
+            """minimum="-1" maximum="100" step="0" """,
+            """minimum="500" maximum="100" step="0" """,
+            """minimum="0" maximum="100" step="-1" """,
+            """minimum="bad" maximum="100" step="1" """,
+            """minimum="0" maximum="99999999999999" step="1" """,
+            """minimum="0" maximum="100" step="NaN" """,
+        )
+        val pack = open(
+            question(100, text("Q"), type = "secret"),
+            *legacyCosts.map { legacy("bagcat", 200, params = """<param name="cost">$it</param>""") }.toTypedArray(),
+            *modernRanges.map { question(300, text("Q"), type = "secretPublicPrice",
+                params = """<param name="price" type="numberSet"><numberSet $it/></param>""") }.toTypedArray(),
+            question(400, text("Q"), type = "secret", params = """<param name="price">bad</param>"""),
+            legacy("bagcat", 500, params = """<param name="knows">unknown</param>"""),
+            question(600, text("Q"), type = "secretNoQuestion", params = """
+                <param name="price" type="numberSet"><numberSet minimum="10" maximum="20"/></param>"""),
+        )
+        assertEquals(listOf(100, 600), pack.questions().map { it.price })
+    }
+
+    @Test
+    fun `award only packs open without any answer or prompt and ignore unused missing media`() {
+        val modern = """<question price="100" type="secretNoQuestion"/>"""
+        val legacy = legacy("bagcat", 200, params = """<param name="knows">never</param>""", atoms = "", right = "")
+        val unusedMedia = """<question price="300" type="secretNoQuestion"><params>
+            <param name="question"><item type="image" isRef="True">missing.png</item></param>
+            <param name="answer"><item type="audio" isRef="True">missing.mp3</item></param>
+            </params></question>"""
+        listOf(modern, legacy, unusedMedia).forEach { xml ->
+            val q = open(xml).questions().single()
+            assertEquals(SecretVariant.NoQuestion, assertIs<Question.Type.Secret>(q.type).variant)
+            assertEquals(emptyList(), q.contents)
+            assertEquals(Answer.Simple(emptyList(), emptyList()), q.answer)
+        }
+    }
+
+    @Test
+    fun `for all reads completion mode while stakes for all stays distinct`() {
+        val pack = open(
+            question(100, text("Q"), type = "forAll"),
+            question(200, text("Q"), type = "forAll", params = """<param name="completionMode">firstCorrect</param>"""),
+            question(300, text("Q"), type = "forAll", params = """<param name="completionMode">unknown</param>"""),
+            question(400, text("Q"), type = "stakeAll"),
+        )
+        assertEquals(listOf(Question.Type.ForAll(), Question.Type.ForAll(true), Question.Type.ForAll(), Question.Type.StakeAll),
+            pack.questions().map { it.type })
+    }
+
+    @Test
+    fun `each special type can be the only playable question in a pack`() {
+        listOf("noRisk", "forYourself", "sponsored", "secret", "secretPublicPrice", "secretNoQuestion", "cat", "bagcat", "forAll", "stakeAll").forEach { type ->
+            val xml = if (type == "cat" || type == "bagcat") legacy(type, 100) else question(100, text("Q"), type = type)
+            val pack = open(xml)
+            assertEquals(1, pack.rounds.size, type)
+            assertEquals(1, pack.rounds.single().themes.size, type)
+            assertEquals(100, pack.questions().single().price, type)
+        }
+    }
+
+    @Test
+    fun `special answer validation stays strict for spoken options and points`() {
+        val types = listOf("noRisk", "secret", "secretPublicPrice", "forAll", "stakeAll")
+        val options = """<param name="answerType">select</param>
+            <param name="answerOptions"><param name="A"><item>One</item></param></param>"""
+        types.forEach { type ->
+            val pack = open(
+                question(100, text("Q"), type = type),
+                question(200, text("Q"), type = type, params = options),
+                question(300, remoteImage("map"), "0.2,0.4", type = type, params = point(null)),
+                question(400, text("Q"), type = type, answer = ""),
+                """<question price="500" type="$type"><scenario><atom>Q</atom></scenario></question>""",
+                question(600, text(" "), type = type),
+                question(700, text("Q"), type = type, params = """<param name="answerType">select</param>"""),
+                question(800, text("Q"), "0.2,0.4", type = type, params = point(null)),
+                question(900, text("Q"), type = type, params = """<param name="answerType">select</param>
+                    <param name="answerOptions"><param name="A"><item>One</item></param><param name="A"><item>Two</item></param></param>"""),
+            )
+            assertEquals(listOf(100, 200, 300), pack.questions().map { it.price }, type)
+            assertIs<Answer.Simple>(pack.questions()[0].answer)
+            assertIs<Answer.Select>(pack.questions()[1].answer)
+            assertIs<Answer.Point>(pack.questions()[2].answer)
+        }
+    }
+
+    @Test
+    fun `duplicate theme names preserve special only themes and rounds independently`() {
+        fun theme(body: String) = """<theme name="Repeated"><questions>$body</questions></theme>"""
+        fun round(body: String) = """<round name="Repeated"><themes>$body</themes></round>"""
+        val xml = """<package name="p"><rounds>${
+            round(theme(question(100, text("Q"), type = "secret")) + theme(question(200, text("Q"), type = "forAll"))) +
+                round(theme(question(300, text("Q"), type = "stakeAll")))
+        }</rounds></package>"""
+        val pack = SiqPack.open(zip(emptyList(), emptyMap(), xml = xml)).also(opened::add).pack
+        assertEquals(listOf(2, 1), pack.rounds.map { it.themes.size })
+        assertEquals(listOf(100, 200, 300), pack.questions().map { it.price })
     }
 
     private fun open(vararg questions: String, files: Map<String, String> = emptyMap(), info: String = AUTHOR_A) =
@@ -320,6 +508,14 @@ class SiqPackTest {
               <right><answer>$answer</answer></right>
             </question>
         """
+
+        fun legacy(
+            type: String,
+            price: Int,
+            params: String = "",
+            atoms: String = "<atom>Q</atom>",
+            right: String = "<right><answer>A</answer></right>",
+        ) = """<question price="$price"><type name="$type">$params</type><scenario>$atoms</scenario>$right</question>"""
 
         fun legacyAuction(atoms: String) = """
             <question price="300">

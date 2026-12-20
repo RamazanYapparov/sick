@@ -38,7 +38,13 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; p
 #skip { flex: 1; background: #505d73; }
 #buzz { flex: 2; background: #216de0; }
 @media (orientation: landscape) and (max-height: 36rem) { #question-controls { flex-direction: row; } }
-#auction, #final { width: min(100%, 34rem); margin: 0 auto; padding: 1rem; overflow-wrap: anywhere; }
+#auction, #final, #secret, #direct, #group { width: min(100%, 34rem); margin: 0 auto; padding: 1rem; overflow-wrap: anywhere; }
+#secret-recipients { display: grid; gap: .65rem; }
+#secret h2, #direct h2, #group h2 { color: #ffdc72; }
+#secret p:empty, #direct p:empty, #group p:empty { display: none; }
+#secret-price { min-width: 0; width: 100%; padding: .7rem; background: #263b5d; color: inherit; font: inherit; border: 1px solid #47618b; border-radius: .75rem; }
+#confirm-secret-price { width: 100%; margin-top: 1rem; }
+#secret-clock, #direct-clock, #collection-clock, #direct-delta { color: #ffdc72; font-variant-numeric: tabular-nums; }
 .auction-heading { display: flex; justify-content: space-between; color: #adc5e9; font-weight: 650; }
 #auction-clock { color: #ffdc72; font-variant-numeric: tabular-nums; }
 #auction-status { margin: .75rem 0; }

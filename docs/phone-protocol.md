@@ -60,6 +60,9 @@ A snapshot is `{"type":"state","view":{...}}`, containing:
 | `auction` | Public auction state and, for the current bidder only, a turn and bid limits; otherwise null |
 | `choice` | The identified player's Answer Options or submission status, otherwise null |
 | `point` | The identified player's Point Answer image reference or submission status, otherwise null |
+| `directQuestion` | Current direct attempt: kind, answering name, effective award, loss, clock, stage and result delta |
+| `secretQuestion` | Public Secret progress plus assignment or price controls for the acting phone only |
+| `groupQuestion` | Regular private collection, distinct from `finalRound`; only this player's editable state and betting limit |
 
 The board contains `selectionTurn` and `themes`. Fully played themes are omitted.
 Each theme has `name` and
@@ -134,11 +137,87 @@ point using the regular commands below, starting immediately on reveal.
 The host judges spoken answers. Public bids are unrelated to private
 Final Round stakes.
 
+## Special questions
+
+Board snapshots reveal neither special types nor their rules before selection.
+The roster is fixed until question exit. Buzz, Host Pick, player Skip and
+Skip Answer are not legal in these flows; advisory flags are not authorization.
+HTTP Buzz and Skip are rejected by the engine too.
+
+`directQuestion` contains `kind` (`Auction`, `NoRisk`, `Secret`), `player`
+(name), `award` (effective correct award), `loss`, `remaining`, `stage`
+(`Announcement`, `Answer`, `Result`) and nullable signed `delta`.
+Non-auction direct phases are `RevealingDirectQuestion`, `DirectAnswering`
+and `ShowingDirectResult`. The three-second announcement exposes no question,
+options or image grant. Only the answering phone receives regular `attemptId`
+submission controls once answering opens. No risk awards twice the board price
+at x1 and loses zero; a wrong answer still records one miss. Secret plays for
+its selected price. Observers receive progress, not answer controls.
+
+`secretQuestion` contains `variant` (`Ordinary`, `PublicPrice`, `NoQuestion`),
+`stage` (`assignment`, `price`, `award`), `actor`, nullable `recipient`,
+`soloException`, `theme`, `minimum`, `maximum`, `priceStep`, `price`,
+`remaining`, nullable `step` and `candidates` (`{id,name}`).
+During assignment only PublicPrice discloses theme and range. Ordinary Secret
+discloses them after assignment. NoQuestion discloses its theme after assignment
+and the award at result; only the recipient gets private price controls before
+then. Only the acting phone receives the step and candidate IDs or price
+controls. Other candidate lists are empty. The public clock and actor remain
+visible to observers. Host proxy price controls follow the same assignment
+gate; they are not public panels.
+
+Use `actions.assignSecret` and `actions.chooseSecretPrice`:
+
+```json
+{"type":"assignSecret","requestId":12,"step":"e644e69a-a544-401e-b57c-3a50761dabfc","recipientId":"59c95f6e-cb85-413d-a05a-4f59688455eb"}
+{"type":"chooseSecretPrice","requestId":13,"step":"cc93c7ac-554d-43c3-807a-278ce9ec5651","amount":250}
+```
+
+Identity comes from the socket, never a command's player ID. Steps rotate
+across decisions and pause; host, phone and timeout compete under the engine
+lock. A repeated decision cannot reassign or pay twice. Assignment immediately
+transfers the next choice. NoQuestion awards once without creating an attempt,
+media, verdict or accuracy entry, and remains visible until the host continues.
+
+`groupQuestion` contains `questionId`, `kind` (`ForAll`, `FirstCorrect`,
+`StakeAll`), public `theme`, nominal board `price` (null for StakeAll), `step`,
+`remaining`, nullable own `limit`, own `confirmed`, nullable own editable
+`draft` and `version`, and own `locked`.
+Phases are `GroupBetting`, `RevealingGroupQuestion`, `GroupAnswering`,
+`GroupReview` and `ShowingGroupAnswer`. `finalRound` stays null.
+Use the existing `confirmStake`, `draft` and `submit` messages with this step
+and the next player version. Options and points use `questionId` and group
+step/version, never a regular `attemptId`.
+
+Key local inputs by question ID: several group collections can occur in one
+round. Preserve edits across pause for the same question, not across questions.
+On reconnect discard unsent input and recover only the authoritative draft or
+locked status. Full-text Submit, explicit clearing, 512 UTF-16 code units,
+draft throttling and duplicate-tab version rules are the same as finals.
+Unsubmitted options and points remain local and count as missing on close.
+Point grants exist only during answering and are invalidated on lock or exit.
+
+Ordinary collection locks the latest saved text at close. FirstCorrect instead
+requires explicit, nonblank Submit: drafts alone do not enter the race.
+Submission order is engine acceptance order. During collection no phone gets
+a provisional verdict, another player's answer or a private stake. The host
+alone may see and judge the earliest unresolved race submission; scores stay
+unchanged until review. Only earlier misses and the first correct answer count,
+or submitted misses if nobody wins. Later submissions and non-submitters stay
+unchanged. The winner becomes Chooser.
+
+StakeAll uses each player's private frozen limit `max(1, score)`. All in fills
+the field, never confirms. Scores of 1 or less get 1 automatically; expiry or
+early close assigns 1 to unconfirmed players. There is no host stake proxy.
+Neither desktop view nor other phones receives stake amounts before judgment.
+Regular group completion consumes one board cell, never the whole round.
+
 ## Answer Options
 
-For SIQ `answerType="select"`, `choice` appears during `PlayerAnswering` for
-the Answering Player only, during the resulting regular reveal for that
-same player, or during `FinalAnswering` for each finalist. It contains
+For SIQ `answerType="select"`, `choice` appears during `PlayerAnswering` or
+`DirectAnswering` for the Answering Player only, during the resulting direct
+or regular reveal for that same player, or during `FinalAnswering` and
+`GroupAnswering` for each participant. It contains
 `questionId`, `attemptId`, `locked`, `verdict` and an ordered `options` array.
 Each entry has exactly `id` (zero-based position in this question), `label`
 and `text`. Labels and text are plain text and can repeat. The array is
@@ -160,10 +239,13 @@ is final. The existing `select` command always picks a board question.
 ```
 
 - A regular `attemptId` is a UUID assigned on the winning Buzz, Host Pick
-  or auction question reveal.
-  It survives Late Buzzes, ticks and pause. On rejection with eligible players
-  remaining, `ShowingRejectedOption` blocks Buzz for two seconds. Each new
-  Answering Player gets a new attempt.
+  or direct question reveal. It survives Late Buzzes and ticks. A buzzer
+  attempt survives pause; a direct attempt, including an auction, rotates
+  on pause and resume to reject stale callbacks and submissions. Keep local
+  input for the same connected direct question and use its fresh attempt
+  when submitting. On rejection with eligible players remaining,
+  `ShowingRejectedOption` blocks Buzz for two seconds. Each new Answering
+  Player gets a new attempt.
 - In a final, `attemptId` is null. Use the latest `finalRound.step` and
   `finalRound.version + 1`. The step changes across pause and resume.
   Keep local input for the same round index and question through that change.
@@ -176,7 +258,8 @@ is final. The existing `select` command always picks a board question.
 ## Point Answers
 
 For `answerType="point"`, only the Answering Player during `PlayerAnswering`
-and individual finalists during `FinalAnswering` receive a non-null `point`.
+or `DirectAnswering`, and individual participants during `FinalAnswering`
+or `GroupAnswering`, receive a non-null `point`.
 It contains `questionId`, `attemptId` (null in a final), `locked` and
 `imageRef`. Check `actions.submit`. Pausing disables submission and keeps
 the image reference. In a final, `finalRound.draft` is null and text

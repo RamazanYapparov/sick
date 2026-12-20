@@ -15,8 +15,8 @@ class PhoneSubscription(engine: GameEngine) : AutoCloseable {
     val ended = CompletableDeferred<String>()
     private val observation = engine.observe { snapshots.trySend(it) }
 
-    // One bearer reference per socket and attempt. A pause changes the final step,
-    // but the same finalist is still answering the same question.
+    // One bearer reference per socket, player and question. Pause rotates attempt
+    // IDs and collection steps without discarding an unsubmitted local marker.
     private data class Grant(val player: UUID, val round: Int, val point: PhonePoint, val token: UUID = UUID.randomUUID())
     @Volatile private var grant: Grant? = null
 
@@ -28,7 +28,7 @@ class PhoneSubscription(engine: GameEngine) : AutoCloseable {
             return view
         }
         val round = snapshot.state.currentRoundIndex
-        val current = grant?.takeIf { it.point == point && it.player == player && it.round == round }
+        val current = grant?.takeIf { it.point.questionId == point.questionId && it.player == player && it.round == round }
             ?: Grant(player, round, point)
         grant = current
         return view.copy(point = point.copy(imageRef = current.token))
@@ -38,7 +38,8 @@ class PhoneSubscription(engine: GameEngine) : AutoCloseable {
         val current = grant?.takeIf { it.token == token } ?: return null
         val (state, phase) = snapshot
         if (state.currentRoundIndex != current.round || state.findPlayer(current.player) == null) return null
-        if (state.pointView(phase, current.player) != current.point) return null
+        val point = state.pointView(phase, current.player) ?: return null
+        if (point.questionId != current.point.questionId || point.locked) return null
         return (state.currentQuestion?.answer as? Answer.Point)?.image
     }
 

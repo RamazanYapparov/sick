@@ -10,6 +10,9 @@ data class GameState(
     val players: List<Player> = emptyList(),
     val finalRound: FinalRoundState? = null,
     val auction: Auction? = null,
+    val directQuestion: DirectQuestionState? = null,
+    val secretQuestion: SecretQuestionState? = null,
+    val groupQuestion: GroupQuestionState? = null,
     val auctionMediaHold: Boolean = false,
     val currentRoundIndex: Int = 0,
     val activePlayerId: UUID? = null,
@@ -29,7 +32,9 @@ data class GameState(
     val buzzes: List<Buzz> = emptyList(),
 ) {
     val answeringPlayerId: UUID?
-        get() = answerAttempt?.takeIf { it.optionId == null && auction?.stage != AuctionStage.RESULT }?.playerId
+        get() = answerAttempt?.takeIf {
+            it.optionId == null && auction?.stage != AuctionStage.RESULT && directQuestion?.stage != DirectStage.Result
+        }?.playerId
 
     val submittedOption: Answer.Select.Option?
         get() = answerAttempt?.optionId?.let { (checkNotNull(currentQuestion).answer as Answer.Select).options[it] }

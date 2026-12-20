@@ -25,7 +25,7 @@ Time from the opening of the current Buzz Window to the moment a Buzz reaches th
 _Avoid_: Click time, buzz time, latency
 
 **Answering Player**:
-The player who currently has the right to answer through a Buzz, a Host Pick or a winning Bid.
+The player who currently has the right to answer through a Buzz, a Host Pick, a winning Bid or a direct special-question attempt.
 _Avoid_: Buzzer, winner
 
 **Late Buzz**:
@@ -39,14 +39,14 @@ _Avoid_: Manual buzz
 ### Questions
 
 **Chooser**:
-The player who picks the next question on the board. At the start of each regular round the host names the Chooser from the players with the lowest score. A correct answer transfers the role, as does winning an Auction, even before answering.
+The player who picks the next question on the board. At the start of each regular round the host names the Chooser from the players with the lowest score. A correct buzzer answer transfers the role, as do winning an Auction and receiving a Secret, even before answering. No risk and ordinary group questions retain the Chooser; a first-correct race transfers the role to its winner.
 _Avoid_: Active player, board controller
 
 **Answer Option**:
-One labelled choice on a question with SIQ `answerType="select"`. An option's position identifies it even when text repeats. A player submits one option. Several options can each be correct. The engine scores the choice automatically at full value using the Pack key. In a regular round only the Answering Player may submit. If another Buzz Window is possible, a wrong choice appears on the Shared Display for two seconds before it opens. In a final each player's choice stays private until their turn in Final Review, when it settles automatically.
+One labelled choice on a question with SIQ `answerType="select"`. An option's position identifies it even when text repeats. A player submits one option. Several options can each be correct. The engine scores the choice automatically at the effective x1 award using the Pack key. In a single-player attempt only the Answering Player may submit. If another Buzz Window is possible, a wrong choice appears on the Shared Display for two seconds before it opens. In private group collection each player's choice stays private until review; race verdicts stay private until collection closes.
 
 **Point Answer**:
-A spot on the first question image (SIQ `answerType="point"`). The Answering Player marks it on their phone or answers aloud. Submitting stops the regular answer timer. In a final each finalist submits independently, and only the current player’s point appears during Final Review. The host judges every submitted point and sees a suggested verdict when the Pack supplies a positive radius (`answerDeviation`). The Shared Display marks the target only with the correct answer.
+A spot on the first question image (SIQ `answerType="point"`). The Answering Player marks it on their phone or answers aloud. Submitting stops a single-player attempt's timer. In private group collection each participant submits independently, and only the current player’s point appears during review. The host judges every submitted point and sees a suggested verdict when the Pack supplies a positive radius (`answerDeviation`). The Shared Display marks the target only with the correct answer.
 _Avoid_: Coordinates answer, map answer
 
 **Media Replay**:
@@ -56,6 +56,23 @@ _Avoid_: Repeat, replay sound
 **Media Hold**:
 The stretch while the question's audio and video play for the first time, one after another in pack order, during which the question timer does not run. A failing media passes the turn to the next one. It ends after the first playback of the last media, or when the host skips it.
 _Avoid_: Media pending, waiting for media
+
+### Special questions
+
+**No risk**:
+One direct attempt by the Chooser. A correct answer earns twice the board price before any Score Multiplier. A wrong answer or timeout loses nothing but counts as a miss.
+
+**Secret**:
+A question the Chooser assigns to a recipient, who sets its price and immediately becomes the next Chooser. Ordinary Secret reveals the theme and price choices after assignment; Public Price Secret reveals them first. Secret without a question awards the resolved price without an attempt or accuracy entry.
+
+**For all**:
+A regular board question answered privately by the frozen roster at the board price. Ordinary collection uses saved text Drafts and reviews every player. A first-correct race counts explicit submissions in engine acceptance order, settling only misses before the winner and the winner; without a winner, only submitted misses count.
+
+**Stakes for all**:
+A regular board question with private stakes followed by ordinary For all collection and review. It consumes one cell and retains the Chooser, without Theme Elimination.
+
+**Group Review**:
+Review of private answers to a regular board question. Players appear in ascending score order frozen when collection closes, with roster order breaking ties. A name precedes the answer by one second; judgment reveals the base amount and signed score change. A race reviews only the submissions that count.
 
 ### Auctions
 
@@ -77,10 +94,10 @@ A round with one shared question, private stakes and written answers, Answer Opt
 Players take turns removing themes until one remains. Score groups freeze at round entry. The host resolves ties and may remove a theme on the current player's behalf.
 
 **Stake**:
-The base value of a final answer before any Score Multiplier. The limit freezes when betting opens. All in fills the maximum. A stake becomes final on confirmation or automatic assignment.
+The private base value of a Final Round or Stakes for all answer before any Score Multiplier. The limit freezes when betting opens. All in fills the maximum. A stake becomes final on confirmation or automatic assignment.
 
 **Draft**:
-The latest private text received by the engine for a player's final answer. A draft is editable until submission or the end of collection. Only a locked answer marks the player ready. Unsubmitted Answer Options and Point Answers stay on the phone and never count as Drafts.
+The latest private text received by the engine for a player's final or regular group answer. A draft is editable until submission or the end of collection. Only a locked answer marks the player ready. Unsubmitted Answer Options and Point Answers stay on the phone and never count as Drafts. A race requires explicit Submit; a Draft alone does not enter it.
 
 **Final Review**:
 Players appear in ascending score order frozen at review entry. Each answer appears automatically one second after the player's name. Judgment reveals the stake and applies the score change once. A missing answer settles as wrong on reveal.
@@ -88,7 +105,7 @@ Players appear in ascending score order frozen at review entry. Each answer appe
 ### Judging
 
 **Score Multiplier**:
-The scale (x0.5, x1 or x2) the host applies to the question price, winning Bid or final Stake when accepting an answer. x0.5 rounds up. Only the host sees the multiplier controls. They are unavailable for Answer Options. The Shared Display shows the original Bid or Stake and signed score change after judgment. A wrong answer always costs the full amount.
+The scale (x0.5, x1 or x2) the host applies to the effective correct award: the question price, twice the price for No risk, selected Secret price, winning Bid or private Stake. x0.5 rounds up. Only the host sees the multiplier controls. They are unavailable for Answer Options. The Shared Display shows the base amount and signed score change separately after judgment. A wrong answer costs the full applicable amount, except No risk.
 _Avoid_: Bonus, coefficient
 
 ### Packs

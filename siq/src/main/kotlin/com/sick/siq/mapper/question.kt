@@ -17,17 +17,22 @@ internal fun XmlQuestion.toDomain(files: PackFiles, final: Boolean): Question<*>
         null, "", "simple", "stakeAll", "forAll" -> Question.Type.Simple
         else -> unplayable("unsupported final question type \"$type\"")
     } else toQuestionType()
-    val items = findParamByName("question")?.item ?: scenario?.atom.orEmpty()
-    // Legacy auction scenarios put the answer after a marker in the same list.
-    val marker = if (type == "auction") items.indexOfFirst { it.type == "marker" } else -1
+    val awardOnly = mappedType is Question.Type.Secret && mappedType.variant == SecretVariant.NoQuestion
+    val questionItems = findParamByName("question")?.item
+    val items = questionItems ?: scenario?.atom.orEmpty()
+    // Every legacy scenario uses the first marker as the question/answer boundary.
+    val marker = if (questionItems == null) items.indexOfFirst { it.type == "marker" } else -1
     val prompt = if (marker < 0) items else items.subList(0, marker)
-    val contents = prompt.mapNotNull { it.toContentOrNull(files) }
-    if ((final || mappedType == Question.Type.Stake) && contents.none { it !is Content.Text || it.text.isNotBlank() }) {
+    val contents = if (awardOnly) emptyList() else prompt.mapNotNull { it.toContentOrNull(files) }
+    if (!awardOnly && contents.none { it !is Content.Text || it.text.isNotBlank() }) {
         unplayable("empty question")
     }
-    if (right?.answer == null) unplayable("missing answer")
-    val answer = if (marker < 0) toAnswer(contents, files)
-        else toSimpleAnswer(files, items.subList(marker + 1, items.size))
+    if (!awardOnly && right?.answer.orEmpty().none { it.isNotBlank() }) unplayable("missing answer")
+    val answer = when {
+        awardOnly -> Answer.Simple(right = emptyList(), wrong = emptyList())
+        marker >= 0 -> toSimpleAnswer(files, items.subList(marker + 1, items.size))
+        else -> toAnswer(contents, files)
+    }
     if (answer is Answer.Select && answer.options.none { it.correct }) {
         unplayable("no correct option")
     }
@@ -40,33 +45,83 @@ internal fun XmlQuestion.toDomain(files: PackFiles, final: Boolean): Question<*>
 }
 
 private fun XmlQuestion.toQuestionType(): Question.Type = when (type) {
-    null, "", "simple", "forAll" -> Question.Type.Simple
+    null, "", "simple" -> Question.Type.Simple
     "stake", "auction" -> Question.Type.Stake
     "stakeAll" -> Question.Type.StakeAll
-    "noRisk" -> Question.Type.NoRisk
-    "secret", "secretPublicPrice" /* todo account this type as well */ ->
+    "forAll" -> Question.Type.ForAll(firstCorrect = findParamByName("completionMode")?.value == "firstCorrect")
+    "noRisk", "forYourself", "sponsored" -> Question.Type.NoRisk
+    "secret", "secretPublicPrice", "secretNoQuestion", "cat", "bagcat" ->
         Question.Type.Secret(
-            exceptCurrent = (findParamByName("selectionMode")?.value ?: "exceptCurrent") == "exceptCurrent",
-            pricingRule = findParamByType("numberSet")?.numberSet?.toPricingRule(),
-            themeOverride = findParamByName("theme")?.value
+            exceptCurrent = if (type == "cat" || type == "bagcat") {
+                legacyParam("self") != "true"
+            } else (findParamByName("selectionMode")?.value ?: "exceptCurrent") == "exceptCurrent",
+            pricingRule = if (type == "cat" || type == "bagcat") {
+                legacyParam("cost")?.let(::legacyPricingRule)
+            } else findParamByName("price")?.let {
+                it.numberSet?.toPricingRule() ?: unplayable("invalid secret price")
+            },
+            themeOverride = (if (type == "cat" || type == "bagcat") legacyParam("theme")
+                else findParamByName("theme")?.value)?.takeIf { it.isNotBlank() },
+            variant = when (type) {
+                "secretPublicPrice" -> SecretVariant.PublicPrice
+                "secretNoQuestion" -> SecretVariant.NoQuestion
+                "bagcat" -> when (legacyParam("knows")) {
+                    null, "after" -> SecretVariant.Ordinary
+                    "before" -> SecretVariant.PublicPrice
+                    "never" -> SecretVariant.NoQuestion
+                    else -> unplayable("invalid bagcat disclosure")
+                }
+                else -> SecretVariant.Ordinary
+            },
         )
 
     else -> unplayable("unsupported question type \"$type\"")
 }
 
-private fun XmlNumberSet.toPricingRule() = Question.Type.Secret.PricingRule(
-    minimum = minimum, maximum = maximum, step = step
+private fun XmlNumberSet.toPricingRule() = pricingRule(
+    minimum ?: unplayable("invalid secret minimum"),
+    maximum ?: unplayable("invalid secret maximum"),
+    step ?: unplayable("invalid secret step"),
 )
+
+private fun pricingRule(minimum: Int, maximum: Int, step: Int): Question.Type.Secret.PricingRule {
+    if (minimum < 0 || maximum < 0 || step < 0 || minimum > maximum) {
+        unplayable("invalid secret price range")
+    }
+    return Question.Type.Secret.PricingRule(minimum = minimum, maximum = maximum, step = step)
+}
+
+private val legacyPriceRange = Regex("""\[\s*(\d+)\s*;\s*(\d+)\s*](?:\s*/\s*(\d+))?""")
+
+private fun legacyPricingRule(raw: String): Question.Type.Secret.PricingRule {
+    val value = raw.trim()
+    value.toIntOrNull()?.let { return pricingRule(it, it, 0) }
+    val match = legacyPriceRange.matchEntire(value) ?: unplayable("invalid legacy secret cost")
+    val minimum = match.groupValues[1].toIntOrNull() ?: unplayable("invalid legacy secret minimum")
+    val maximum = match.groupValues[2].toIntOrNull() ?: unplayable("invalid legacy secret maximum")
+    val step = match.groupValues[3].takeIf { it.isNotEmpty() }?.let {
+        it.toIntOrNull() ?: unplayable("invalid legacy secret step")
+    } ?: 0
+    return pricingRule(minimum, maximum, step)
+}
+
+private fun XmlQuestion.legacyParam(name: String) = legacyParams.orEmpty().firstOrNull { it.name == name }?.value
 
 private fun XmlQuestion.toAnswer(contents: List<Content>, files: PackFiles): Answer = when (findParamByName("answerType")?.value) {
     "select" -> Answer.Select(
-        firstParamByName("answerOptions")?.param.orEmpty().map {
-            val label = it.name ?: unplayable("missing option name")
+        findParamByName("answerOptions")?.param.orEmpty().let { options ->
+            val names = options.map { it.name }
+            if (names.any { it.isNullOrBlank() } || names.distinct().size != names.size) {
+                unplayable("invalid option names")
+            }
+            options
+        }.map {
+            val label = it.name
             val item = it.item?.singleOrNull() ?: unplayable("invalid option")
             if (item.isRef.equals("True", ignoreCase = true) || item.type !in listOf(null, "", "text", "say")) {
                 unplayable("unsupported non-text option")
             }
-            val text = item.value ?: unplayable("missing option text")
+            val text = item.value?.takeIf { it.isNotBlank() } ?: unplayable("missing option text")
             Answer.Select.Option(
                 name = label,
                 answer = text,
@@ -129,5 +184,3 @@ private fun Item.toContentOrNull(files: PackFiles): Content? = if (type == null 
 }
 
 private fun XmlQuestion.findParamByName(name: String) = params?.param.orEmpty().find { it.name == name }
-private fun XmlQuestion.firstParamByName(name: String) = params?.param.orEmpty().firstOrNull { it.name == name }
-private fun XmlQuestion.findParamByType(type: String) = params?.param.orEmpty().find { it.type == type }

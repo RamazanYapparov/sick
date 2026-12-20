@@ -3,6 +3,7 @@ package com.sick.engine
 import arrow.core.Either
 import arrow.core.raise.either
 import arrow.core.raise.ensure
+import arrow.core.raise.ensureNotNull
 import com.sick.event.*
 import com.sick.model.*
 import com.sick.service.ScoreMultiplier
@@ -24,7 +25,7 @@ internal class FinalRound(private val chooseTheme: (List<Int>) -> Int) {
         if (final.themes.size > 1) {
             return move(final, GamePhase.FinalThemeElimination, if (final.remover == null) 0 else 30)
         }
-        val limits = players.associate { it.id to it.score.coerceAtLeast(1) }
+        val limits = PrivateCollection.limits(players, final.roster)
         val betting = final.copy(limits = limits, stakes = limits.filterValues { it == 1 })
         return if (betting.stakes.size == players.size) reveal(betting) else move(betting, GamePhase.FinalBetting, 30)
     }
@@ -33,14 +34,14 @@ internal class FinalRound(private val chooseTheme: (List<Int>) -> Int) {
         copy(finalRound = final.copy(phase = phase, step = UUID.randomUUID(), seconds = seconds))
 
     private fun GameState.reveal(final: FinalRoundState) = move(
-        final.copy(stakes = final.roster.associateWith { final.stakes[it] ?: 1 }),
+        final.copy(stakes = PrivateCollection.commitments(final.roster, final.stakes)),
         GamePhase.RevealingFinalQuestion, 3,
     )
 
     private fun GameState.review(final: FinalRoundState) = introducePlayer(
         final.copy(
-            answers = final.roster.associateWith { (final.answers[it] ?: FinalAnswer()).copy(locked = true) },
-            reviewOrder = players.sortedBy { it.score }.map { it.id },
+            answers = PrivateCollection.lock(final.roster, final.answers),
+            reviewOrder = PrivateCollection.order(players, final.roster),
         ),
         cursor = 0,
     )
@@ -56,11 +57,7 @@ internal class FinalRound(private val chooseTheme: (List<Int>) -> Int) {
         multiplier: ScoreMultiplier = ScoreMultiplier.FULL,
     ): GameState {
         val stake = final.stakes.getValue(final.reviewing)
-        val delta = if (correct) multiplier.applyTo(stake) else -stake
-        val scored = players.map {
-            if (it.id != final.reviewing) it
-            else it.copy(score = it.score + delta, stats = it.stats.recordAnswer(correct))
-        }
+        val (scored, delta) = PrivateCollection.settle(players, final.reviewing, stake, correct, multiplier)
         return copy(players = scored).move(
             final.copy(stage = ReviewStage.Outcome, scoreChange = delta), GamePhase.FinalReview,
         )
@@ -116,21 +113,7 @@ internal class FinalRound(private val chooseTheme: (List<Int>) -> Int) {
             is FinalAnswerEvent -> {
                 ensure(phase == GamePhase.FinalAnswering) { invalid() }
                 val previous = f.answers[event.playerId] ?: FinalAnswer()
-                ensure(!previous.locked && event.version == previous.version + 1) { invalid() }
-                val answer = when (event) {
-                    is SubmitFinalPoint -> {
-                        ensure(state.acceptsPoint(event.questionId, event.point)) { invalid() }
-                        FinalAnswer(version = event.version, locked = true, point = event.point)
-                    }
-                    is SubmitFinalOption -> {
-                        ensure(state.option(event.questionId, event.optionId) != null) { invalid() }
-                        FinalAnswer(version = event.version, locked = true, optionId = event.optionId)
-                    }
-                    is WriteFinalAnswer -> {
-                        ensure(state.currentQuestion?.answer is Answer.Simple && event.text.length <= MAX_FINAL_TEXT) { invalid() }
-                        FinalAnswer(event.text, event.version, event.submit)
-                    }
-                }
+                val answer = ensureNotNull(PrivateCollection.answer(state, previous, event)) { invalid() }
                 val updated = f.copy(answers = f.answers + (event.playerId to answer))
                 if (updated.roster.all { updated.answers[it]?.locked == true }) state.review(updated)
                 else state.copy(finalRound = updated)

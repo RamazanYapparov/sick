@@ -54,6 +54,38 @@
         <button id="bid" type="button">Bid</button>
       </div>
     </section>
+    <section id="secret" aria-label="Secret" hidden>
+      <div class="auction-heading">Secret <span id="secret-clock" role="timer"></span></div>
+      <h2 id="secret-status" role="status"></h2>
+      <p id="secret-theme"></p>
+      <p id="secret-range"></p>
+      <p id="secret-result"></p>
+      <p id="secret-solo" hidden>No opponent is eligible: the Chooser receives the Secret.</p>
+      <div id="secret-recipients"></div>
+      <div id="secret-price-controls" hidden>
+        <label for="secret-price">Price</label>
+        <div class="stake-row">
+          <button id="secret-minimum" type="button">Minimum</button>
+          <input id="secret-price" type="text" inputmode="numeric" maxlength="10" autocomplete="off">
+          <button id="secret-maximum" type="button">Maximum</button>
+        </div>
+        <button id="confirm-secret-price" type="button">Confirm price</button>
+      </div>
+    </section>
+    <section id="direct" aria-label="Direct question" hidden>
+      <div class="auction-heading"><span id="direct-kind"></span><span id="direct-clock" role="timer"></span></div>
+      <h2 id="direct-player"></h2>
+      <p id="direct-award"></p>
+      <p id="direct-delta"></p>
+      <p id="direct-status" role="status"></p>
+    </section>
+    <section id="group" aria-label="Group question" hidden>
+      <div class="auction-heading"><span id="group-kind"></span><span id="collection-clock" role="timer"></span></div>
+      <h2 id="group-theme"></h2>
+      <p id="group-price"></p>
+      <p id="group-status" role="status"></p>
+      <p id="group-race-help" hidden>Only an explicit Submit enters the race. Saved drafts do not enter.</p>
+    </section>
     <section id="final" hidden>
       <h2 id="final-status" role="status"></h2>
       <div id="final-themes"></div>
@@ -70,7 +102,7 @@
         <label for="final-text">Type your answer.</label>
         <textarea id="final-text" rows="4" maxlength="512" autocomplete="off" spellcheck="false"></textarea>
         <p id="save-status" role="status"></p>
-        <p>When time runs out or the host closes answers, your last saved draft is submitted automatically. A blank draft counts as no answer.</p>
+        <p id="answer-help">When time runs out or the host closes answers, your last saved draft is submitted automatically. A blank draft counts as no answer.</p>
         <button id="submit-answer" type="button">Submit and lock answer</button>
       </div>
     </section>

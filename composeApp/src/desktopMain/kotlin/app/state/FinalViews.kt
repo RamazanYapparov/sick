@@ -9,11 +9,14 @@ import com.sick.service.ScoreMultiplier
 import com.sick.state.GamePhase
 import java.util.UUID
 
-data class FinalAction(val label: String, val event: FinalHostEvent)
+data class FinalAction(val label: String, val event: GameEvent)
 
-data class FinalJudgment(val step: UUID) {
-    fun accept(multiplier: ScoreMultiplier) = JudgeFinalAnswer(step, correct = true, multiplier = multiplier)
-    fun reject() = JudgeFinalAnswer(step, correct = false)
+data class FinalJudgment(val step: UUID, val direct: Boolean = false) {
+    fun accept(multiplier: ScoreMultiplier): GameEvent =
+        if (direct) DirectVerdict(step, correct = true, multiplier = multiplier)
+        else JudgeFinalAnswer(step, correct = true, multiplier = multiplier)
+    fun reject(): GameEvent =
+        if (direct) DirectVerdict(step, correct = false) else JudgeFinalAnswer(step, correct = false)
 }
 
 internal fun GameState.finalReady(): Set<UUID> {

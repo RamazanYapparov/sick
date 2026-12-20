@@ -120,7 +120,7 @@ private fun QuestionPanel(
                 Column(Modifier.weight(1f)) {
                     Text(panel.theme, fontSize = sizes.title, fontWeight = FontWeight.Bold, color = Palette.AccentGold)
                     panel.price?.let { price ->
-                        val label = panel.winner?.let { "$it · Winning bid $price" } ?: "$price points"
+                        val label = panel.winner?.let { "$it · ${panel.priceLabel ?: "Winning bid"} $price" } ?: "$price points"
                         Text(label, fontSize = sizes.body, color = Color.White)
                     }
                 }
@@ -181,7 +181,7 @@ private fun AnswerPanel(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "${result.winner} · Winning bid ${result.bid}", Modifier.weight(1f),
+                        "${result.winner} · ${result.baseLabel} ${result.bid}", Modifier.weight(1f),
                         fontSize = sizes.body, color = Color.White,
                     )
                     if (result.paused) Text("Paused", fontSize = sizes.body, color = Palette.TimerColor)

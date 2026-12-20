@@ -41,7 +41,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.sick.event.FinalHostEvent
+import com.sick.event.GameEvent
 import com.sick.service.ScoreMultiplier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -53,11 +53,32 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
         when (controls) {
             is HostControls.Final -> {
                 var settling by rememberDecisionGuard()
-                fun dispatch(event: FinalHostEvent) {
+                fun dispatch(event: GameEvent) {
                     settling = true
                     controller.finalAction(event)
                 }
                 Text(controls.prompt)
+                controls.secretPrice?.let { price ->
+                    key(price.step) {
+                        var text by remember { mutableStateOf(price.minimum.toString()) }
+                        val amount = text.toIntOrNull()
+                        Text("Choose price for ${price.player}")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(enabled = !settling && price.enabled, onClick = { text = price.minimum.toString() }) { Text("Minimum ${price.minimum}") }
+                            OutlinedTextField(
+                                value = text, onValueChange = { text = it.filter(Char::isDigit) },
+                                modifier = Modifier.width(140.dp), singleLine = true,
+                                enabled = !settling && price.enabled,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                isError = amount == null || !price.accepts(amount),
+                            )
+                            Button(enabled = !settling && price.enabled, onClick = { text = price.highestChoice.toString() }) { Text("Maximum ${price.highestChoice}") }
+                            if (price.priceStep > 0) Text("Step ${price.priceStep}")
+                            Button(enabled = !settling && price.enabled && amount != null && price.accepts(amount),
+                                onClick = { dispatch(price.choose(checkNotNull(amount))) }) { Text("Confirm price") }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     controls.judgment?.let { judgment ->

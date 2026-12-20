@@ -67,7 +67,7 @@ async function phone({ wakeLock, keepAwake = true, setup } = {}) {
     }
     now = until;
   }
-  return { el, ready, sockets, advance, document, window: context.window, buttons: () => el('board').querySelectorAll('button') };
+  return { el, ready, sockets, advance, timers, document, window: context.window, buttons: () => el('board').querySelectorAll('button') };
 }
 
 function installStream(context, el) {
@@ -881,4 +881,374 @@ test('a rejected point can be moved and a fresh connection restores no unsubmitt
   p.load(100, 100);
   assert.ok(p.marker.hidden && p.submit.disabled);
   assert.equal(ws.sent.length, 1);
+});
+
+function secretView(revision, fields = {}, overrides = {}) {
+  const secretQuestion = { variant: 'Ordinary', stage: 'assignment', actor: 'Alice', recipient: null,
+    soloException: false, theme: null, minimum: null, maximum: null, priceStep: null, price: null,
+    remaining: 30, step: 'secret-turn', candidates: [{ id: 'bob', name: '<Bob>' }, { id: 'carol', name: 'Carol' }],
+    ...fields };
+  return snapshot({ revision, phase: secretQuestion.stage === 'assignment' ? 'SecretAssignment' :
+    secretQuestion.stage === 'price' ? 'SecretPrice' : 'ShowingSecretAward',
+    board: null, secretQuestion, status: secretQuestion.stage,
+    actions: { assignSecret: secretQuestion.stage === 'assignment' && !!secretQuestion.step,
+      chooseSecretPrice: secretQuestion.stage === 'price' && !!secretQuestion.step }, ...overrides });
+}
+
+test('Secret assignment uses safe recipient names and exactly one turn-scoped command', async () => {
+  const p = await phone(), ws = p.ready(undefined, secretView(5));
+  const recipient = p.el('secret-recipients').children[0];
+  assert.equal(recipient.textContent, '<Bob>');
+  assert.equal(p.el('secret-theme').textContent, '');
+  assert.equal(p.el('secret-range').textContent, '');
+  assert.equal(p.el('secret-clock').textContent, '30 s');
+  assert.ok(p.el('question-controls').hidden && p.el('buzz').disabled && p.el('skip').disabled);
+  recipient.click();
+  recipient.click();
+  assert.deepEqual(ws.sent[1], { type: 'assignSecret', requestId: 1, step: 'secret-turn', recipientId: 'bob' });
+  assert.equal(ws.sent.length, 2);
+  ws.receive({ type: 'result', requestId: 1, outcome: 'accepted', revision: 6 });
+  recipient.click();
+  assert.equal(ws.sent.length, 2);
+  ws.receive({ type: 'state', view: secretView(6, { stage: 'price', step: null, candidates: [], actor: '<Bob>',
+    recipient: '<Bob>', theme: '<private>', minimum: 150, maximum: 450, priceStep: 100 }) });
+  recipient.click();
+  assert.equal(ws.sent.length, 2);
+  assert.equal(p.el('secret-theme').textContent, '<private>');
+  assert.equal(p.el('secret-range').textContent, '150–450 (step 100)');
+  assert.ok(p.el('secret-price-controls').hidden);
+});
+
+test('Secret public disclosure is display-only for observers and award-only reveals no answer UI', async () => {
+  const p = await phone(), ws = p.ready(undefined, secretView(5, {
+    variant: 'PublicPrice', step: null, candidates: [], theme: 'Known theme', minimum: 150, maximum: 450, priceStep: 0
+  }));
+  assert.equal(p.el('secret-theme').textContent, 'Known theme');
+  assert.equal(p.el('secret-range').textContent, '150–450');
+  assert.equal(p.el('secret-recipients').children.length, 0);
+  p.el('secret-minimum').click();
+  p.el('confirm-secret-price').click();
+  assert.equal(ws.sent.length, 1);
+  ws.receive({ type: 'state', view: secretView(6, { variant: 'NoQuestion', stage: 'price', step: null,
+    actor: 'Bob', recipient: 'Bob', candidates: [], theme: 'Assigned theme' }) });
+  assert.equal(p.el('secret-range').textContent, '');
+  assert.equal(p.el('secret-result').textContent, '');
+  ws.receive({ type: 'state', view: secretView(7, { variant: 'NoQuestion', stage: 'award', step: null,
+    actor: 'Bob', recipient: 'Bob', candidates: [], remaining: null, theme: 'Assigned theme',
+    minimum: 150, maximum: 450, priceStep: 100, price: 250, soloException: true },
+    { status: 'Bob receives 250' }) });
+  assert.equal(p.el('secret-result').textContent, 'Price: 250');
+  assert.equal(p.el('secret-clock').textContent, '');
+  assert.equal(p.el('secret-solo').hidden, false);
+  assert.ok(p.el('secret-price-controls').hidden && p.el('choice').hidden && p.el('point').hidden && p.el('direct').hidden);
+  assert.equal(ws.sent.length, 1);
+});
+
+test('Secret prices are local until confirmation and honor offset steps and endpoints', async () => {
+  const price = { stage: 'price', candidates: [], recipient: 'Alice', minimum: 150, maximum: 450, priceStep: 100 };
+  const p = await phone(), ws = p.ready(undefined, secretView(5, price));
+  const input = p.el('secret-price'), confirm = p.el('confirm-secret-price');
+  assert.equal(input.value, '150');
+  for (const invalid of ['0', '200', '250.0', '1e2', '-150', '451', '']) {
+    input.value = invalid;
+    input.events.input();
+    assert.ok(confirm.disabled, invalid);
+  }
+  input.value = '250';
+  input.events.input();
+  ws.receive({ type: 'state', view: secretView(6, { ...price, remaining: 29 }) });
+  assert.equal(input.value, '250');
+  assert.equal(ws.sent.length, 1);
+  confirm.click();
+  assert.deepEqual(ws.sent[1], { type: 'chooseSecretPrice', requestId: 1, step: 'secret-turn', amount: 250 });
+  ws.receive({ type: 'result', requestId: 1, outcome: 'rejected', revision: 6 });
+  ws.receive({ type: 'state', view: secretView(7, { ...price, step: 'endpoints', priceStep: 0 }) });
+  input.value = '250';
+  input.events.input();
+  assert.ok(confirm.disabled);
+  p.el('secret-maximum').click();
+  assert.equal(input.value, '450');
+  assert.equal(ws.sent.length, 2);
+  confirm.click();
+  assert.deepEqual(ws.sent[2], { type: 'chooseSecretPrice', requestId: 2, step: 'endpoints', amount: 450 });
+});
+
+test('Secret pause and reconnect never replay decisions and stale callbacks cannot act on a later turn', async () => {
+  const p = await phone(), ws = p.ready(undefined, secretView(5));
+  const oldButton = p.el('secret-recipients').children[0];
+  ws.receive({ type: 'state', view: secretView(6, { step: 'paused' }, { paused: true, actions: {} }) });
+  oldButton.click();
+  assert.equal(ws.sent.length, 1);
+  ws.receive({ type: 'state', view: secretView(7, { step: 'resumed' }) });
+  oldButton.click();
+  assert.equal(ws.sent.length, 1);
+  p.el('secret-recipients').children[1].click();
+  assert.equal(ws.sent[1].step, 'resumed');
+  ws.receive({ type: 'state', view: secretView(8, { step: 'later' }) });
+  ws.receive({ type: 'result', requestId: 1, outcome: 'accepted', revision: 7 });
+  assert.equal(p.el('secret-recipients').children[0].disabled, false);
+  ws.close();
+  p.advance(500);
+  const next = p.ready(undefined, secretView(9, { stage: 'price', step: 'recipient', candidates: [],
+    recipient: 'Alice', minimum: 150, maximum: 450, priceStep: 100 }));
+  assert.equal(next.sent.length, 1);
+  assert.equal(p.el('secret-price').value, '150');
+});
+
+function directView(revision, fields = {}, overrides = {}) {
+  return snapshot({ revision, phase: 'DirectAnswering', board: null, status: 'Alice is answering', actions: {},
+    directQuestion: { kind: 'NoRisk', player: '<Alice>', award: 600, loss: 0, remaining: 25,
+      stage: 'Answer', delta: null, ...fields }, ...overrides });
+}
+
+test('NoRisk observers see player award clock and zero result without Buzz or Skip', async () => {
+  const p = await phone(), ws = p.ready(undefined, directView(5));
+  assert.equal(p.el('direct-kind').textContent, 'No risk');
+  assert.equal(p.el('direct-player').textContent, '<Alice>');
+  assert.equal(p.el('direct-award').textContent, 'Potential award: 600');
+  assert.equal(p.el('direct-clock').textContent, '25 s');
+  assert.ok(p.el('question-controls').hidden && p.el('buzz').disabled && p.el('skip').disabled);
+  p.el('buzz').click(); p.el('skip').click();
+  assert.equal(ws.sent.length, 1);
+  ws.receive({ type: 'state', view: directView(6, { delta: 0, remaining: null, stage: 'Result' },
+    { phase: 'ShowingDirectResult' }) });
+  assert.equal(p.el('direct-delta').textContent, '0');
+  assert.equal(p.el('direct-clock').textContent, '');
+  ws.receive({ type: 'state', view: snapshot({ revision: 7 }) });
+  assert.ok(p.el('direct').hidden);
+});
+
+test('a direct local option survives pause attempt rotation but submits with the fresh attempt', async () => {
+  const view = (revision, attemptId, paused = false) => directView(revision, {}, {
+    paused, actions: { submit: !paused }, choice: choiceView(revision, { attemptId }).choice
+  });
+  const p = await phone(), ws = p.ready(undefined, view(5, 'original'));
+  const radio = p.el('choice-options').querySelectorAll('input')[1];
+  checkRadio(radio);
+  ws.receive({ type: 'state', view: view(6, 'pause-attempt', true) });
+  assert.ok(radio.disabled);
+  ws.receive({ type: 'state', view: view(7, 'resume-attempt') });
+  assert.equal(p.el('choice-options').querySelectorAll('input')[1], radio);
+  assert.ok(radio.checked);
+  p.el('submit-choice').click();
+  assert.deepEqual(ws.sent[1], { type: 'submit', requestId: 1, questionId: 'q', attemptId: 'resume-attempt', optionId: 1 });
+});
+
+function groupView(revision, fields = {}, overrides = {}) {
+  return snapshot({ revision, phase: 'GroupAnswering', board: null, status: 'Your private answer',
+    actions: { draft: true, submit: true, confirmStake: false },
+    groupQuestion: { questionId: 'group-one', kind: 'ForAll', theme: '<Group theme>', price: 300, step: 'group-step', remaining: 45,
+      limit: null, confirmed: false, draft: '', version: 0, locked: false, ...fields }, ...overrides });
+}
+
+test('consecutive regular group questions discard text stake and pending draft callbacks by question ID', async () => {
+  const p = await phone(), ws = p.ready(undefined, groupView(5));
+  const editor = p.el('final-text');
+  editor.value = 'unsent previous answer';
+  editor.events.input();
+  const stale = [...p.timers.values()].find(timer => timer.at === 250).fn;
+  ws.receive({ type: 'state', view: groupView(6, { questionId: 'group-two', step: 'second-step' }) });
+  assert.equal(editor.value, '');
+  stale();
+  p.advance(500);
+  assert.equal(ws.sent.length, 1);
+  ws.receive({ type: 'state', view: groupView(7, { questionId: 'stakes-one', step: 'bet-one', kind: 'StakeAll',
+    draft: null, limit: 501 }, { phase: 'GroupBetting', actions: { confirmStake: true } }) });
+  p.el('all-in').click();
+  assert.equal(p.el('stake').value, '501');
+  assert.equal(ws.sent.length, 1);
+  ws.receive({ type: 'state', view: groupView(8, { questionId: 'stakes-two', step: 'bet-two', kind: 'StakeAll',
+    draft: null, limit: 100 }, { phase: 'GroupBetting', actions: { confirmStake: true } }) });
+  assert.equal(p.el('stake').value, '');
+  assert.ok(p.el('confirm-stake').disabled);
+});
+
+test('regular group Submit sends full latest text before draft acknowledgement and supports explicit clearing', async () => {
+  const p = await phone(), ws = p.ready(undefined, groupView(5));
+  const editor = p.el('final-text');
+  editor.value = 'saved';
+  editor.events.input();
+  p.advance(250);
+  assert.deepEqual(ws.sent[1], { type: 'draft', requestId: 1, step: 'group-step', version: 1, text: 'saved' });
+  editor.value = '😀'.repeat(256);
+  editor.events.input();
+  p.el('submit-answer').click();
+  assert.equal(ws.sent[2].text.length, 512);
+  assert.equal(ws.sent[2].text, editor.value);
+  assert.equal(ws.sent[2].version, 2);
+  ws.receive({ type: 'state', view: groupView(6, { draft: null, version: null, locked: true }) });
+  assert.equal(editor.value, '');
+  assert.ok(p.el('answering').hidden);
+  ws.receive({ type: 'state', view: groupView(10, { questionId: 'next', step: 'next', draft: 'restored', version: 4 }) });
+  editor.value = '';
+  editor.events.input();
+  ws.receive({ type: 'result', requestId: 1, outcome: 'accepted', revision: 6 });
+  ws.receive({ type: 'result', requestId: 2, outcome: 'accepted', revision: 6 });
+  p.advance(250);
+  assert.deepEqual(ws.sent[3], { type: 'draft', requestId: 3, step: 'next', version: 5, text: '' });
+  assert.equal(editor.disabled, false);
+});
+
+test('regular group reconnect restores only the authoritative draft and multi-tab conflicts require a new edit or Submit', async () => {
+  const p = await phone(), ws = p.ready(undefined, groupView(5));
+  const editor = p.el('final-text');
+  editor.value = 'unsent local';
+  editor.events.input();
+  ws.close();
+  p.advance(500);
+  const next = p.ready(undefined, groupView(6, { draft: 'host copy', version: 4 }));
+  assert.equal(editor.value, 'host copy');
+  assert.equal(next.sent.length, 1);
+  editor.value = 'local';
+  editor.events.input();
+  next.receive({ type: 'state', view: groupView(7, { draft: 'other tab', version: 5 }) });
+  p.advance(500);
+  assert.equal(next.sent.length, 1);
+  assert.match(p.el('save-status').textContent, /Not saved/);
+  p.el('submit-answer').click();
+  assert.deepEqual(next.sent[1], { type: 'submit', requestId: 1, step: 'group-step', version: 6, text: 'local' });
+});
+
+test('race explains draft exclusion, rejects blank local Submit and submits only explicit nonblank text', async () => {
+  const p = await phone(), ws = p.ready(undefined, groupView(5, { kind: 'FirstCorrect' }));
+  const editor = p.el('final-text'), submit = p.el('submit-answer');
+  assert.match(p.el('answer-help').textContent, /Saved drafts do not enter/);
+  assert.ok(submit.disabled);
+  editor.value = '   ';
+  editor.events.input();
+  assert.ok(submit.disabled);
+  editor.value = 'race draft';
+  editor.events.input();
+  p.advance(250);
+  assert.equal(ws.sent[1].type, 'draft');
+  assert.equal(submit.disabled, false);
+  editor.value = 'race submission';
+  editor.events.input();
+  submit.click();
+  assert.equal(ws.sent[2].type, 'submit');
+  assert.equal(ws.sent[2].text, 'race submission');
+  ws.receive({ type: 'state', view: groupView(6, { kind: 'FirstCorrect', draft: null, version: null, locked: true },
+    { status: 'Answer locked' }) });
+  assert.equal(p.el('final-status').textContent, 'Answer locked');
+  assert.equal(p.el('final-text').value, '');
+  assert.equal(p.el('score').textContent, '0');
+});
+
+test('a provisional race verdict step rotation preserves edits but retires old timer and result callbacks', async () => {
+  const p = await phone(), ws = p.ready(undefined, groupView(5, { kind: 'FirstCorrect' }));
+  const editor = p.el('final-text');
+  editor.value = 'not yet sent';
+  editor.events.input();
+  const stale = [...p.timers.values()].find(timer => timer.at === 250).fn;
+  ws.receive({ type: 'state', view: groupView(6, { kind: 'FirstCorrect', step: 'after-verdict' }) });
+  stale();
+  assert.equal(ws.sent.length, 1);
+  assert.equal(editor.value, 'not yet sent');
+  p.advance(250);
+  assert.equal(ws.sent[1].step, 'after-verdict');
+  ws.receive({ type: 'state', view: groupView(7, { kind: 'FirstCorrect', step: 'after-second-verdict', draft: 'not yet sent', version: 1 }) });
+  ws.receive({ type: 'result', requestId: 1, outcome: 'rejected', revision: 5 });
+  assert.doesNotMatch(p.el('save-status').textContent, /Not saved/);
+});
+
+test('a pending group draft rejected by pause resaves at the authoritative version on resume', async () => {
+  const p = await phone(), ws = p.ready(undefined, groupView(5));
+  const editor = p.el('final-text');
+  editor.value = 'still local';
+  editor.events.input();
+  p.advance(250);
+  assert.equal(ws.sent[1].version, 1);
+  ws.receive({ type: 'state', view: groupView(6, { step: 'paused' }, { paused: true, actions: {} }) });
+  ws.receive({ type: 'result', requestId: 1, outcome: 'rejected', revision: 6 });
+  ws.receive({ type: 'state', view: groupView(7, { step: 'resumed' }) });
+  p.advance(250);
+  assert.deepEqual(ws.sent[2], { type: 'draft', requestId: 2, step: 'resumed', version: 1, text: 'still local' });
+});
+
+test('regular group choices require Submit, stay private while locked and reset on the next question', async () => {
+  const choice = (revision, fields = {}, group = {}) => groupView(revision, { draft: null, ...group }, {
+    choice: { questionId: 'group-one', attemptId: null, options: optionList, locked: false, verdict: null, ...fields }
+  });
+  const p = await phone(), ws = p.ready(undefined, choice(5, {}, { kind: 'FirstCorrect' }));
+  assert.match(p.el('choice-help').textContent, /explicit Submit/);
+  assert.equal(p.el('group-kind').textContent, 'For all · Race');
+  assert.equal(p.el('group-theme').textContent, '<Group theme>');
+  assert.equal(p.el('group-price').textContent, 'Price: 300');
+  assert.equal(p.el('collection-clock').textContent, '45 s');
+  checkRadio(p.el('choice-options').querySelectorAll('input')[1]);
+  p.advance(1000);
+  assert.equal(ws.sent.length, 1);
+  ws.receive({ type: 'state', view: { ...choice(6, {}, { step: 'paused' }), paused: true } });
+  ws.receive({ type: 'state', view: choice(7, {}, { step: 'resumed' }) });
+  p.el('submit-choice').click();
+  assert.deepEqual(ws.sent[1], { type: 'submit', requestId: 1, questionId: 'group-one', step: 'resumed', version: 1, optionId: 1 });
+  ws.receive({ type: 'state', view: choice(8, { locked: true, options: [] }, { draft: null, locked: true }) });
+  assert.equal(p.el('choice-status').dataset.verdict, '');
+  assert.equal(p.el('choice-status').textContent, 'Answer submitted');
+  assert.equal(p.el('choice-options').children.length, 0);
+  ws.receive({ type: 'state', view: choice(9, { questionId: 'group-two' }, { questionId: 'group-two', step: 'second' }) });
+  ws.receive({ type: 'result', requestId: 1, outcome: 'accepted', revision: 8 });
+  assert.ok(p.el('submit-choice').disabled);
+  checkRadio(p.el('choice-options').querySelectorAll('input')[0]);
+  p.el('submit-choice').click();
+  assert.equal(ws.sent[2].questionId, 'group-two');
+  assert.equal(ws.sent[2].version, 1);
+});
+
+test('group points use fresh steps without losing local markers and old image callbacks cannot affect the next question', async () => {
+  const view = (revision, fields = {}, point = {}) => groupView(revision, { draft: null, ...fields }, {
+    point: { questionId: 'group-one', attemptId: null, imageRef: 'group-image', locked: false, ...point }
+  });
+  const p = await pointPhone(view(5, { kind: 'FirstCorrect' }));
+  assert.equal(p.el('group-race-help').hidden, false);
+  p.load(100, 100);
+  p.tap(75, 150);
+  const oldImage = p.img();
+  p.ws.receive({ type: 'state', view: { ...view(6, { step: 'paused' }), paused: true } });
+  p.ws.receive({ type: 'state', view: view(7, { step: 'resume' }) });
+  assert.equal(p.marker.style.left, '25%');
+  p.submit.click();
+  assert.deepEqual(p.ws.sent[1], { type: 'submit', requestId: 1, questionId: 'group-one', step: 'resume', version: 1, x: 0.25, y: 0.5 });
+  p.ws.receive({ type: 'state', view: view(8, { questionId: 'group-two', step: 'second' },
+    { questionId: 'group-two', imageRef: 'second-image' }) });
+  oldImage.events.load();
+  oldImage.events.error();
+  assert.equal(p.img().src, '/point-image/second-image');
+  assert.ok(p.marker.hidden && p.submit.disabled);
+  p.load(100, 100);
+  p.ws.receive({ type: 'result', requestId: 1, outcome: 'accepted', revision: 7 });
+  assert.ok(p.marker.hidden && p.submit.disabled);
+  p.tap(150, 150);
+  p.submit.click();
+  assert.equal(p.ws.sent[2].questionId, 'group-two');
+  assert.equal(p.ws.sent[2].version, 1);
+});
+
+test('direct points retain local coordinates across attempt rotation and send the authoritative attempt', async () => {
+  const view = (revision, attemptId, paused = false) => directView(revision, {}, {
+    paused, actions: { submit: !paused },
+    point: pointView(revision, { attemptId }).point
+  });
+  const p = await pointPhone(view(5, 'first'));
+  p.load(100, 100);
+  p.tap(75, 150);
+  p.ws.receive({ type: 'state', view: view(6, 'paused', true) });
+  p.ws.receive({ type: 'state', view: view(7, 'resumed') });
+  p.submit.click();
+  assert.deepEqual(p.ws.sent[1], { type: 'submit', requestId: 1, questionId: 'q', attemptId: 'resumed', x: 0.25, y: 0.5 });
+});
+
+test('leaving a group for a real final clears local drafts and all special controls', async () => {
+  const p = await phone(), ws = p.ready(undefined, groupView(5));
+  const editor = p.el('final-text');
+  editor.value = 'regular draft';
+  editor.events.input();
+  ws.receive({ type: 'state', view: finalView(6, { roundIndex: 1, step: 'real-final', draft: 'final saved', version: 2 }) });
+  p.advance(500);
+  assert.equal(editor.value, 'final saved');
+  assert.equal(ws.sent.length, 1);
+  assert.ok(p.el('secret').hidden && p.el('direct').hidden);
+  assert.equal(p.el('collection-clock').textContent, '');
+  p.el('submit-answer').click();
+  assert.deepEqual(ws.sent[1], { type: 'submit', requestId: 1, step: 'real-final', version: 3, text: 'final saved' });
 });

@@ -1,11 +1,7 @@
 package com.sick.server.phone
 
 import com.sick.engine.EngineSnapshot
-import com.sick.model.Answer
-import com.sick.model.AuctionStage
-import com.sick.model.canBuzz
-import com.sick.model.GameState
-import com.sick.model.ReviewStage
+import com.sick.model.*
 import com.sick.state.GamePhase
 import java.util.UUID
 
@@ -14,62 +10,45 @@ data class PhoneQuestion(val id: String, val price: Int, val played: Boolean)
 data class PhoneTheme(val name: String, val questions: List<PhoneQuestion>)
 data class PhoneBoard(val selectionTurn: Long, val themes: List<PhoneTheme>)
 data class PhoneOption(val id: Int, val label: String, val text: String)
-data class PhonePoint(
-    val questionId: UUID,
-    val attemptId: UUID?,
-    val locked: Boolean,
-    val imageRef: UUID? = null,
-)
+data class PhonePoint(val questionId: UUID, val attemptId: UUID?, val locked: Boolean, val imageRef: UUID? = null)
 data class PhoneChoice(
-    val questionId: UUID,
-    val attemptId: UUID?,
-    val options: List<PhoneOption>,
-    val locked: Boolean,
-    val verdict: String?,
+    val questionId: UUID, val attemptId: UUID?, val options: List<PhoneOption>, val locked: Boolean, val verdict: String?,
 )
 data class PhoneActions(
     val buzz: Boolean, val skip: Boolean, val select: Boolean,
     val bid: Boolean, val pass: Boolean,
     val removeTheme: Boolean, val confirmStake: Boolean, val draft: Boolean, val submit: Boolean,
+    val assignSecret: Boolean, val chooseSecretPrice: Boolean,
 )
 data class PhoneAuction(
-    val stage: AuctionStage,
-    val leader: String?,
-    val bid: Int?,
-    val allIn: Boolean,
-    val bidder: String?,
-    val remaining: Int?,
-    val turnId: UUID?,
-    val minimum: Int?,
-    val maximum: Int?,
-    val step: Int?,
-    val canPass: Boolean,
+    val stage: AuctionStage, val leader: String?, val bid: Int?, val allIn: Boolean, val bidder: String?,
+    val remaining: Int?, val turnId: UUID?, val minimum: Int?, val maximum: Int?, val step: Int?, val canPass: Boolean,
+)
+data class PhoneDirect(
+    val kind: DirectKind, val player: String?, val award: Int, val loss: Int,
+    val remaining: Int?, val stage: DirectStage, val delta: Int?,
+)
+data class PhoneRecipient(val id: UUID, val name: String)
+data class PhoneSecret(
+    val variant: SecretVariant, val stage: String, val actor: String?, val recipient: String?,
+    val soloException: Boolean, val theme: String?, val minimum: Int?, val maximum: Int?, val priceStep: Int?,
+    val price: Int?, val remaining: Int?, val step: UUID?, val candidates: List<PhoneRecipient>,
 )
 data class PhoneFinalTheme(val id: Int, val name: String)
 data class PhoneFinal(
-    val roundIndex: Int,
-    val step: UUID,
-    val themes: List<PhoneFinalTheme>,
-    val limit: Int?,
-    val confirmed: Boolean,
-    val draft: String?,
-    val version: Long?,
-    val locked: Boolean,
+    val roundIndex: Int, val step: UUID, val themes: List<PhoneFinalTheme>, val limit: Int?,
+    val confirmed: Boolean, val draft: String?, val version: Long?, val locked: Boolean,
+)
+data class PhoneGroup(
+    val questionId: UUID, val kind: GroupKind, val theme: String, val price: Int?,
+    val step: UUID, val remaining: Int, val limit: Int?,
+    val confirmed: Boolean, val draft: String?, val version: Long?, val locked: Boolean,
 )
 data class PhoneView(
-    val revision: Long,
-    val phase: String,
-    val round: String?,
-    val chooser: String?,
-    val player: PhonePlayer,
-    val status: String,
-    val paused: Boolean,
-    val actions: PhoneActions,
-    val board: PhoneBoard?,
-    val auction: PhoneAuction?,
-    val finalRound: PhoneFinal?,
-    val choice: PhoneChoice?,
-    val point: PhonePoint?,
+    val revision: Long, val phase: String, val round: String?, val chooser: String?, val player: PhonePlayer,
+    val status: String, val paused: Boolean, val actions: PhoneActions, val board: PhoneBoard?,
+    val auction: PhoneAuction?, val finalRound: PhoneFinal?, val choice: PhoneChoice?, val point: PhonePoint?,
+    val directQuestion: PhoneDirect?, val secretQuestion: PhoneSecret?, val groupQuestion: PhoneGroup?,
 )
 
 /** Audience boundary: no question text, answer keys, media, paths, or Pack objects cross it. */
@@ -78,19 +57,27 @@ fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
     val player = state.findPlayer(playerId) ?: return null
     val choosing = phase == GamePhase.ChoosingQuestion && state.activePlayerId == playerId
     val auction = state.auctionView(playerId)
-    val bidding = auction?.turnId != null && !state.isTimerPaused
-    val duringQuestion = auction == null && (phase == GamePhase.ShowingQuestion || phase == GamePhase.PlayerAnswering)
-    val role = when {
-        phase == GamePhase.PlayerAnswering && playerId == state.answeringPlayerId -> "answering"
-        playerId == state.activePlayerId -> "chooser"
-        else -> "player"
-    }
+    val direct = state.directView()
+    val secret = state.secretView(phase, playerId)
+    val group = state.groupView(playerId)
     val final = state.finalView(playerId)
     val choice = state.choiceView(phase, playerId)
     val point = state.pointView(phase, playerId)
-    val editing = final?.draft != null && !state.isTimerPaused
+    val bidding = auction?.turnId != null && !state.isTimerPaused
+    val duringQuestion = auction == null && direct == null && group == null && secret == null &&
+        (phase == GamePhase.ShowingQuestion || phase == GamePhase.PlayerAnswering)
+    val role = when {
+        (phase == GamePhase.PlayerAnswering && playerId == state.answeringPlayerId) ||
+            (phase == GamePhase.DirectAnswering && playerId == state.directQuestion?.playerId) -> "answering"
+        playerId == state.activePlayerId -> "chooser"
+        else -> "player"
+    }
+    val editing = (final?.draft != null || group?.draft != null) && !state.isTimerPaused
     val status = when {
         state.isTimerPaused -> "Paused"
+        phase == GamePhase.SecretAssignment -> if (secret?.step != null) "Assign the Secret" else "${secret?.actor} is assigning the Secret"
+        phase == GamePhase.SecretPrice -> if (secret?.step != null) "Choose the Secret price" else "${secret?.actor} is choosing the Secret price"
+        phase == GamePhase.ShowingSecretAward -> "${secret?.recipient} receives ${secret?.price}"
         auction?.stage == AuctionStage.TIE -> "The host is choosing the next bidder"
         auction?.stage == AuctionStage.BIDDING -> if (bidding) "Your turn to bid" else "${auction.bidder} is bidding"
         auction?.stage == AuctionStage.WINNER -> "Auction won"
@@ -98,6 +85,14 @@ fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
         choice?.verdict == "correct" -> "Correct"
         choice?.verdict == "wrong" -> "Wrong"
         choice != null -> if (choice.locked) "Answer submitted" else "Choose one answer"
+        phase == GamePhase.RevealingDirectQuestion -> "Get ready · ${direct?.player} is answering"
+        phase == GamePhase.DirectAnswering -> if (state.directQuestion?.playerId == playerId) "You are answering" else "${direct?.player} is answering"
+        phase == GamePhase.ShowingDirectResult -> "Answer shown"
+        phase == GamePhase.GroupBetting -> if (group?.confirmed == true) "Stake confirmed" else "Choose your stake"
+        phase == GamePhase.RevealingGroupQuestion -> "Get ready for the group question"
+        phase == GamePhase.GroupAnswering -> if (group?.locked == true) "Answer locked" else if (group?.kind == GroupKind.FirstCorrect) "Submit to enter the race" else "Your private answer"
+        phase == GamePhase.GroupReview -> "The host is reviewing answers"
+        phase == GamePhase.ShowingGroupAnswer -> "Correct answer on the Shared Display"
         phase == GamePhase.ShowingRejectedOption -> "Waiting for the next Buzz Window"
         phase == GamePhase.FinalThemeElimination -> if (final!!.themes.isEmpty()) "Waiting for theme removal" else "Remove a theme"
         phase == GamePhase.FinalBetting -> if (final!!.confirmed) "Stake confirmed" else "Choose your stake"
@@ -107,7 +102,7 @@ fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
         phase == GamePhase.ShowingFinalAnswer -> "Correct answer on the Shared Display"
         phase == GamePhase.Lobby -> "Waiting for the host to start"
         phase == GamePhase.ChoosingPlayer -> "The host is naming the Chooser"
-        phase == GamePhase.ChoosingQuestion -> if (choosing) "Choose a question" else "${state.players.find { it.id == state.activePlayerId }?.name ?: "The Chooser"} is choosing"
+        phase == GamePhase.ChoosingQuestion -> if (choosing) "Choose a question" else "${state.activePlayerId?.let(state::findPlayer)?.name ?: "The Chooser"} is choosing"
         phase == GamePhase.RevealingQuestion -> "Get ready"
         phase == GamePhase.ShowingAnswer -> "Answer shown"
         phase == GamePhase.RoundEnd -> "Round ended"
@@ -116,28 +111,26 @@ fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
         playerId in state.failedBuzzPlayerIds -> "Your answer was not accepted; wait for the next question"
         playerId in state.skipVotePlayerIds -> "You skipped this question"
         state.buzzes.any { it.playerId == playerId } -> "Late Buzz recorded"
-        phase == GamePhase.PlayerAnswering -> "${state.players.find { it.id == state.answeringPlayerId }?.name ?: "Another player"} is answering"
+        phase == GamePhase.PlayerAnswering -> "${state.answeringPlayerId?.let(state::findPlayer)?.name ?: "Another player"} is answering"
         else -> "Buzz to answer"
     }
     return PhoneView(
         revision = state.revision, phase = phase.name, round = state.currentRound?.name,
-        chooser = state.players.find { it.id == state.activePlayerId }?.name,
-        player = PhonePlayer(player.id.toString(), player.name, player.score, role),
-        status = status, paused = state.isTimerPaused,
+        chooser = state.activePlayerId?.let(state::findPlayer)?.name,
+        player = PhonePlayer(player.id.toString(), player.name, player.score, role), status = status, paused = state.isTimerPaused,
         actions = PhoneActions(
             buzz = duringQuestion && !state.isTimerPaused && state.canBuzz(playerId),
-            skip = phase == GamePhase.ShowingQuestion && !state.isTimerPaused &&
+            skip = duringQuestion && phase == GamePhase.ShowingQuestion && !state.isTimerPaused &&
                 playerId !in state.failedBuzzPlayerIds && playerId !in state.skipVotePlayerIds,
-            select = choosing,
-            bid = bidding, pass = bidding && auction?.canPass == true,
+            select = choosing, bid = bidding, pass = bidding && auction?.canPass == true,
             removeTheme = !state.isTimerPaused && !final?.themes.isNullOrEmpty(),
-            confirmStake = !state.isTimerPaused && final?.limit != null && !final.confirmed,
+            confirmStake = !state.isTimerPaused && ((final?.limit != null && !final.confirmed) || (group?.limit != null && !group.confirmed)),
             draft = editing, submit = !state.isTimerPaused && (editing || choice?.locked == false || point?.locked == false),
+            assignSecret = !state.isTimerPaused && phase == GamePhase.SecretAssignment && secret?.step != null,
+            chooseSecretPrice = !state.isTimerPaused && phase == GamePhase.SecretPrice && secret?.step != null,
         ),
-        auction = auction,
-        finalRound = final,
-        choice = choice,
-        point = point,
+        auction = auction, finalRound = final, choice = choice, point = point,
+        directQuestion = direct, secretQuestion = secret, groupQuestion = group,
         board = if (choosing) PhoneBoard(state.selectionTurn, state.currentRound?.themes.orEmpty().filter { theme ->
             theme.questions.any { it.id !in state.playedQuestionIds }
         }.map { theme ->
@@ -150,21 +143,43 @@ private fun GameState.auctionView(id: UUID): PhoneAuction? {
     val a = auction ?: return null
     val bidding = a.stage == AuctionStage.BIDDING && a.bidderId == id
     return PhoneAuction(
-        stage = a.stage,
-        leader = a.leaderId?.let(::findPlayer)?.name,
-        bid = a.bid,
-        allIn = a.allIn,
-        bidder = a.bidderId?.let(::findPlayer)?.name,
-        remaining = when (a.stage) {
+        a.stage, a.leaderId?.let(::findPlayer)?.name, a.bid, a.allIn, a.bidderId?.let(::findPlayer)?.name,
+        when (a.stage) {
             AuctionStage.RESULT -> null
             AuctionStage.ANSWER -> answerTimerRemaining.takeIf { answerAttempt?.point == null }
             else -> timerRemaining
         },
-        turnId = if (bidding) a.turnId else null,
-        minimum = if (bidding) a.minimum else null,
-        maximum = if (bidding) a.maximum else null,
-        step = if (bidding) a.step else null,
-        canPass = bidding && a.canPass,
+        a.turnId.takeIf { bidding }, a.minimum.takeIf { bidding }, a.maximum.takeIf { bidding },
+        a.step.takeIf { bidding }, bidding && a.canPass,
+    )
+}
+
+private fun GameState.directView(): PhoneDirect? = directQuestion?.let { d ->
+    PhoneDirect(d.kind, findPlayer(d.playerId)?.name, d.correctAward, d.loss,
+        when (d.stage) {
+            DirectStage.Result -> null
+            DirectStage.Answer -> answerTimerRemaining.takeIf { answerAttempt?.point == null }
+            DirectStage.Announcement -> d.seconds
+        }, d.stage, d.delta)
+}
+
+private fun GameState.secretView(phase: GamePhase, id: UUID): PhoneSecret? {
+    val s = secretQuestion ?: return null
+    val assigning = phase == GamePhase.SecretAssignment
+    val pricing = phase == GamePhase.SecretPrice
+    val award = phase == GamePhase.ShowingSecretAward
+    val actor = if (assigning) s.chooserId else s.recipientId
+    val acting = (assigning || pricing) && actor == id
+    val disclosed = s.variant == SecretVariant.PublicPrice || s.recipientId != null
+    val priceVisible = s.variant != SecretVariant.NoQuestion || award
+    val rangeVisible = disclosed && (priceVisible || (pricing && acting))
+    return PhoneSecret(
+        s.variant, if (assigning) "assignment" else if (pricing) "price" else if (award) "award" else "question",
+        actor?.let(::findPlayer)?.name, s.recipientId?.let(::findPlayer)?.name, s.soloException,
+        s.theme.takeIf { disclosed }, s.minimum.takeIf { rangeVisible }, s.maximum.takeIf { rangeVisible },
+        s.priceStep.takeIf { rangeVisible }, s.selectedPrice.takeIf { priceVisible },
+        s.seconds.takeIf { assigning || pricing }, s.step.takeIf { acting },
+        if (assigning && acting) s.candidates.mapNotNull { candidate -> findPlayer(candidate)?.let { PhoneRecipient(it.id, it.name) } } else emptyList(),
     )
 }
 
@@ -179,10 +194,11 @@ private fun GameState.reviewStatus(id: UUID): String {
 internal fun GameState.pointView(phase: GamePhase, id: UUID): PhonePoint? {
     val question = currentQuestion ?: return null
     if (question.answer !is Answer.Point) return null
-    val final = finalRound
     val locked = when {
-        phase == GamePhase.PlayerAnswering && answeringPlayerId == id -> answerAttempt?.point != null
-        phase == GamePhase.FinalAnswering && final != null && id in final.roster -> final.answers[id]?.locked == true
+        (phase == GamePhase.PlayerAnswering && answeringPlayerId == id) ||
+            (phase == GamePhase.DirectAnswering && directQuestion?.playerId == id) -> answerAttempt?.point != null
+        phase == GamePhase.FinalAnswering && finalRound?.roster?.contains(id) == true -> finalRound?.answers?.get(id)?.locked == true
+        phase == GamePhase.GroupAnswering && groupQuestion?.roster?.contains(id) == true -> groupQuestion?.answers?.get(id)?.locked == true
         else -> return null
     }
     return PhonePoint(question.id, answerAttempt?.id, locked)
@@ -191,39 +207,40 @@ internal fun GameState.pointView(phase: GamePhase, id: UUID): PhonePoint? {
 private fun GameState.choiceView(phase: GamePhase, id: UUID): PhoneChoice? {
     val question = currentQuestion ?: return null
     val answer = question.answer as? Answer.Select ?: return null
-    val final = finalRound
+    val collection = phase == GamePhase.FinalAnswering || phase == GamePhase.GroupAnswering
     val locked = when {
-        phase == GamePhase.PlayerAnswering && answeringPlayerId == id -> false
-        (phase == GamePhase.ShowingRejectedOption || phase == GamePhase.ShowingAnswer) &&
+        (phase == GamePhase.PlayerAnswering && answeringPlayerId == id) ||
+            (phase == GamePhase.DirectAnswering && directQuestion?.playerId == id) -> false
+        (phase == GamePhase.ShowingRejectedOption || phase == GamePhase.ShowingAnswer || phase == GamePhase.ShowingDirectResult) &&
             answerAttempt?.playerId == id && submittedOption != null -> true
-        phase == GamePhase.FinalAnswering && final != null && id in final.roster -> final.answers[id]?.locked == true
+        phase == GamePhase.FinalAnswering && finalRound?.roster?.contains(id) == true -> finalRound?.answers?.get(id)?.locked == true
+        phase == GamePhase.GroupAnswering && groupQuestion?.roster?.contains(id) == true -> groupQuestion?.answers?.get(id)?.locked == true
         else -> return null
     }
-    return PhoneChoice(
-        questionId = question.id,
-        attemptId = answerAttempt?.id,
-        options = if (locked) emptyList() else answer.options.mapIndexed { index, option ->
-            PhoneOption(index, option.name, option.answer)
-        },
-        locked = locked,
-        verdict = submittedOption?.let { if (it.correct) "correct" else "wrong" },
-    )
+    return PhoneChoice(question.id, answerAttempt?.id,
+        if (locked) emptyList() else answer.options.mapIndexed { index, option -> PhoneOption(index, option.name, option.answer) },
+        locked, if (collection) null else submittedOption?.let { if (it.correct) "correct" else "wrong" })
+}
+
+private fun GameState.groupView(id: UUID): PhoneGroup? {
+    val g = groupQuestion ?: return null
+    val answer = g.answers[id]
+    val editing = g.phase == GamePhase.GroupAnswering && id in g.roster && answer?.locked != true
+    val question = checkNotNull(currentQuestion)
+    val theme = checkNotNull(currentRound).themes.first { theme -> theme.questions.any { it.id == question.id } }.name
+    return PhoneGroup(question.id, g.kind, theme, question.price.takeUnless { g.kind == GroupKind.StakeAll }, g.step, g.seconds,
+        g.limits[id].takeIf { g.phase == GamePhase.GroupBetting }, id in g.stakes,
+        if (editing && currentQuestion?.answer is Answer.Simple) answer?.text.orEmpty() else null,
+        if (editing) answer?.version ?: 0L else null, answer?.locked == true)
 }
 
 private fun GameState.finalView(id: UUID): PhoneFinal? {
     val f = finalRound ?: return null
     val answer = f.answers[id]
-    val editing = f.phase == GamePhase.FinalAnswering && answer?.locked != true
-    return PhoneFinal(
-        roundIndex = currentRoundIndex,
-        step = f.step,
-        themes = if (f.remover == id) f.themes.map {
-            PhoneFinalTheme(it, checkNotNull(currentRound).themes[it].name)
-        } else emptyList(),
-        limit = f.limits[id].takeIf { f.phase == GamePhase.FinalBetting },
-        confirmed = id in f.stakes,
-        draft = if (editing && currentQuestion?.answer is Answer.Simple) answer?.text.orEmpty() else null,
-        version = if (editing) answer?.version ?: 0L else null,
-        locked = answer?.locked == true,
-    )
+    val editing = f.phase == GamePhase.FinalAnswering && id in f.roster && answer?.locked != true
+    return PhoneFinal(currentRoundIndex, f.step,
+        if (f.remover == id) f.themes.map { PhoneFinalTheme(it, checkNotNull(currentRound).themes[it].name) } else emptyList(),
+        f.limits[id].takeIf { f.phase == GamePhase.FinalBetting }, id in f.stakes,
+        if (editing && currentQuestion?.answer is Answer.Simple) answer?.text.orEmpty() else null,
+        if (editing) answer?.version ?: 0L else null, answer?.locked == true)
 }

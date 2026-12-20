@@ -9,6 +9,7 @@ import app.state.AudioPlaybackState
 import app.state.DesktopUiState
 import app.state.HostSession
 import app.state.audienceViews
+import app.state.hidesQuestionContent
 import app.ui.media.PointImages
 import com.sick.engine.EngineSnapshot
 import com.sick.engine.EngineTransition
@@ -18,7 +19,6 @@ import com.sick.event.AnswerShown
 import com.sick.event.AuctionBid
 import com.sick.event.AuctionPass
 import com.sick.event.ChooseBidder
-import com.sick.event.FinalHostEvent
 import com.sick.event.GameEvent
 import com.sick.event.HostAccepted
 import com.sick.event.HostRejected
@@ -188,7 +188,7 @@ class DesktopSessionController(
         )
     }
 
-    fun finalAction(event: FinalHostEvent) = dispatch(event)
+    fun finalAction(event: GameEvent) = dispatch(event)
     fun startGame() = dispatch(StartGame)
     fun selectActivePlayer(playerId: UUID) = dispatch(SelectActivePlayer(playerId))
     fun selectQuestion(questionId: UUID) {
@@ -249,11 +249,15 @@ class DesktopSessionController(
     }
 
     fun skipFinalMedia(slot: MediaSlot) {
-        if (displayed.state.finalRound != null && playback.view.media == slot) skipMedia()
+        if (currentPlaybackStep() != null && playback.view.media == slot) skipMedia()
     }
 
     fun replayFinalMedia(step: UUID) {
-        if (displayed.state.finalRound?.step == step) replayMedia()
+        if (currentPlaybackStep() == step) replayMedia()
+    }
+
+    private fun currentPlaybackStep(): UUID? = displayed.state.let {
+        it.finalRound?.step ?: it.groupQuestion?.step ?: it.directQuestion?.step ?: it.secretQuestion?.step
     }
 
     fun skipMedia() {
@@ -356,8 +360,8 @@ class DesktopSessionController(
                     // phone has already moved the engine to the next phase on a worker thread.
                     displayed = EngineSnapshot(transition.state, transition.phase)
                     val point = transition.state.currentQuestion?.answer as? Answer.Point
-                    if (point != null && transition.phase != GamePhase.Auction &&
-                        (transition.previousState.currentQuestion == null || transition.previousPhase == GamePhase.Auction)
+                    if (point != null && !transition.phase.hidesQuestionContent &&
+                        (transition.previousState.currentQuestion == null || transition.previousPhase.hidesQuestionContent)
                     ) {
                         val images = pointImages
                         scope.launch(Dispatchers.IO) { images.preload(point.image) }
@@ -395,7 +399,7 @@ class DesktopSessionController(
             playback = playback.view,
             joinUrl = url,
             showCompleted = showCompleted,
-            pointPicture = if (displayed.phase == GamePhase.Auction) null else
+            pointPicture = if (displayed.phase.hidesQuestionContent) null else
                 (displayed.state.currentQuestion?.answer as? Answer.Point)?.let { pointImages.picture(it.image) },
         )
         val session = (previous?.session ?: HostSession(url)).copy(

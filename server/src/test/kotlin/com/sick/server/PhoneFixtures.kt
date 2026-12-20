@@ -28,3 +28,11 @@ internal fun GameEngine.choose() {
     process(StartGame)
     process(SelectActivePlayer(state.players.first().id))
 }
+
+internal fun GameEngine.openPhoneDirect() {
+    (3 downTo 1).forEach { process(DirectTick(checkNotNull(state.directQuestion).step, it)) }
+}
+
+internal fun GameEngine.openPhoneGroup() {
+    (3 downTo 1).forEach { process(FinalTick(checkNotNull(state.groupQuestion).step, it)) }
+}

@@ -31,7 +31,7 @@ sealed class GameError(val message: String) {
  */
 class GameEngine(
     pack: Package,
-    chooseTheme: (List<Int>) -> Int = { it.random() },
+    private val chooseTheme: (List<Int>) -> Int = { it.random() },
     private val clock: () -> Long = System::nanoTime,
 ) {
     private val finalRound = FinalRound(chooseTheme)
@@ -97,9 +97,10 @@ class GameEngine(
         return@synchronized applyEvent(event).map { newState ->
             val oldState = _state
             val oldPhase = _phase
-            _previousState = if (oldState.finalRound != null && newState.finalRound == null) {
-                oldState.copy(finalRound = null)
-            } else oldState
+            _previousState = if ((oldState.finalRound != null && newState.finalRound == null) ||
+                (oldState.groupQuestion != null && newState.groupQuestion == null) ||
+                (oldState.secretQuestion != null && newState.secretQuestion == null)
+            ) oldState.copy(finalRound = null, groupQuestion = null, secretQuestion = null) else oldState
             _previousPhase = oldPhase
             _state = newState
             _phase = nextPhase(event, oldState)
@@ -114,6 +115,30 @@ class GameEngine(
     }
 
     private fun validateEventForPhase(event: GameEvent): GameError? {
+        _state.groupQuestion?.let { group ->
+            return when {
+                event is AdjustPlayerScore || event is FinalEvent -> null
+                event == SkipQuestion && !group.collectionClosed -> null
+                else -> GameError.InvalidEvent(event, _phase)
+            }
+        }
+        if (_state.auction == null && (_state.directQuestion != null || _state.secretQuestion != null)) {
+            val direct = _state.directQuestion
+            val allowed = when {
+                event is AdjustPlayerScore -> true
+                event == SkipQuestion -> direct?.stage != DirectStage.Result && _phase != GamePhase.ShowingSecretAward
+                event == PauseTimer -> !_state.isTimerPaused
+                event == ResumeTimer -> _state.isTimerPaused
+                _state.isTimerPaused -> false
+                event is DirectEvent -> direct != null
+                event is SecretEvent -> direct == null
+                event is SubmitOption || event is SubmitPoint -> direct?.stage == DirectStage.Answer
+                event is AnswerTimerEvent -> direct?.stage == DirectStage.Answer && !direct.mediaHold &&
+                    event.attemptId == _state.answerAttempt?.id && _state.answerAttempt?.point == null
+                else -> false
+            }
+            return if (allowed) null else GameError.InvalidEvent(event, _phase)
+        }
         if (_state.auction != null) {
             if (_state.isTimerPaused && event !is ResumeTimer && event !is AdjustPlayerScore && event !is SkipQuestion)
                 return GameError.InvalidEvent(event, _phase)
@@ -127,6 +152,9 @@ class GameEngine(
             }
         }
         val allowed = when (_phase) {
+            is GamePhase.Group, GamePhase.SecretAssignment, GamePhase.SecretPrice, GamePhase.ShowingSecretAward,
+            GamePhase.RevealingDirectQuestion, GamePhase.DirectAnswering, GamePhase.ShowingDirectResult ->
+                return GameError.InvalidEvent(event, _phase)
             is GamePhase.Final -> return if (event is FinalEvent || event is AdjustPlayerScore) null
                 else GameError.InvalidEvent(event, _phase)
             GamePhase.Lobby -> setOf(
@@ -208,6 +236,8 @@ class GameEngine(
                 val index = if (event == StartGame) 0 else _state.currentRoundIndex + 1
                 val entering = _state.copy(
                     currentRoundIndex = index, currentQuestion = null, answerAttempt = null,
+                    finalRound = null, auction = null, directQuestion = null, secretQuestion = null, groupQuestion = null,
+                    auctionMediaHold = false,
                     buzzWindowOpenedAtNanos = null, buzzes = emptyList(),
                     failedBuzzPlayerIds = emptySet(), skipVotePlayerIds = emptySet(),
                     timerRemaining = 0, answerTimerRemaining = 0, isTimerPaused = false,
@@ -217,7 +247,10 @@ class GameEngine(
                     finalRound.enter(entering.copy(activePlayerId = null))
                 } else entering
             }
-            is FinalEvent -> finalRound.apply(_state, event).bind()
+            is FinalEvent -> if (_state.groupQuestion != null) _state.applyGroup(event, _phase).bind()
+                else finalRound.apply(_state, event).bind()
+            is DirectEvent -> ensureNotNull(_state.advanceDirect(event)) { GameError.InvalidEvent(event, _phase) }
+            is SecretEvent -> ensureNotNull(_state.advanceSecret(event, chooseTheme)) { GameError.InvalidEvent(event, _phase) }
             is AuctionEvent -> ensureNotNull(_state.advanceAuction(event)) { GameError.InvalidEvent(event, _phase) }
 
             is SelectActivePlayer -> _state.copy(activePlayerId = event.playerId)
@@ -249,13 +282,22 @@ class GameEngine(
                     buzzWindowOpenedAtNanos = null,
                     buzzes = emptyList(),
                 )
-                if (question.type == Question.Type.Stake) {
+                if (question.type != Question.Type.Simple) {
                     ensureKnownPlayer(ensureNotNull(selected.activePlayerId) { GameError.ForbiddenSelection() }).bind()
-                    selected.startAuction()
-                } else selected
+                }
+                when (val type = question.type) {
+                    Question.Type.Stake -> selected.startAuction()
+                    Question.Type.NoRisk -> selected.startDirect(DirectKind.NoRisk, checkNotNull(selected.activePlayerId), question.price * 2, 0)
+                    is Question.Type.Secret -> selected.startSecret(type)
+                    is Question.Type.ForAll -> selected.startGroup(if (type.firstCorrect) GroupKind.FirstCorrect else GroupKind.ForAll)
+                    Question.Type.StakeAll -> selected.startGroup(GroupKind.StakeAll)
+                    Question.Type.Simple -> selected
+                }
             }
 
-            is QuestionRevealed -> if (_state.auctionMediaHold) _state.copy(auctionMediaHold = false)
+            is QuestionRevealed -> if (_state.auctionMediaHold) _state.copy(
+                auctionMediaHold = false, directQuestion = _state.directQuestion?.copy(mediaHold = false),
+            )
                 else _state.withOpenBuzzWindow()
 
             // Both a phone Buzz and a Host Pick arrive here. In ShowingQuestion the
@@ -323,13 +365,23 @@ class GameEngine(
                 }
             }
 
-            is PauseTimer -> _state.copy(isTimerPaused = true)
+            is PauseTimer -> _state.copy(
+                isTimerPaused = true,
+                directQuestion = _state.directQuestion?.copy(step = UUID.randomUUID()),
+                secretQuestion = _state.secretQuestion?.copy(step = UUID.randomUUID()),
+                answerAttempt = if (_state.directQuestion != null) _state.answerAttempt?.copy(id = UUID.randomUUID()) else _state.answerAttempt,
+            )
             // Resuming a paused question opens a fresh Buzz Window; resuming while
             // a player answers keeps the current one.
             is ResumeTimer -> if (_phase == GamePhase.ShowingQuestion) {
                 _state.copy(isTimerPaused = false).withOpenBuzzWindow()
             } else {
-                _state.copy(isTimerPaused = false)
+                _state.copy(
+                    isTimerPaused = false,
+                    directQuestion = _state.directQuestion?.copy(step = UUID.randomUUID()),
+                    secretQuestion = _state.secretQuestion?.copy(step = UUID.randomUUID()),
+                    answerAttempt = if (_state.directQuestion != null) _state.answerAttempt?.copy(id = UUID.randomUUID()) else _state.answerAttempt,
+                )
             }
             is TimerTick -> if (_state.isTimerPaused) {
                 _state
@@ -347,7 +399,9 @@ class GameEngine(
             } else {
                 _state.copy(answerAttempt = null, isTimerPaused = false)
             }
-            is SkipQuestion -> if (_state.auction != null) _state.exitQuestion() else _state.copy(
+            is SkipQuestion -> if (_state.auction != null || _state.directQuestion != null ||
+                _state.secretQuestion != null || _state.groupQuestion != null
+            ) _state.exitQuestion() else _state.copy(
                 answerAttempt = null,
                 timerRemaining = 0,
                 isTimerPaused = false,
@@ -382,14 +436,10 @@ class GameEngine(
         }
     }
 
-    private fun GameState.exitQuestion() = copy(
-        currentQuestion = null, answerAttempt = null, auction = null, auctionMediaHold = false,
-        failedBuzzPlayerIds = emptySet(), skipVotePlayerIds = emptySet(),
-        timerRemaining = 0, answerTimerRemaining = 0, isTimerPaused = false,
-    )
+    private fun GameState.exitQuestion() = exitRegularQuestion()
 
     private fun finalizePlayerSuccess(event: GameEvent, multiplier: ScoreMultiplier): Either<GameError, GameState> = either {
-        if (_state.auction != null) return@either _state.settleAuction(multiplier)
+        if (_state.directQuestion != null) return@either _state.settleDirect(multiplier)
         val playerId = ensureNotNull(_state.answeringPlayerId) { GameError.InvalidEvent(event, _phase) }
         val question = ensureNotNull(_state.currentQuestion) { GameError.InvalidEvent(event, _phase) }
         _state.updatePlayer(playerId) { player ->
@@ -410,7 +460,7 @@ class GameEngine(
         event: GameEvent,
         penalize: Boolean,
     ): Either<GameError, GameState> = either {
-        if (_state.auction != null) return@either _state.settleAuction(null)
+        if (_state.directQuestion != null) return@either _state.settleDirect(null)
         val pid = ensureNotNull(_state.answeringPlayerId) { GameError.InvalidEvent(event, _phase) }
         val question = ensureNotNull(_state.currentQuestion) { GameError.InvalidEvent(event, _phase) }
         val newFailedIds = _state.failedBuzzPlayerIds + pid
@@ -448,7 +498,29 @@ class GameEngine(
     private fun GameState.withOpenBuzzWindow(): GameState =
         copy(buzzWindowOpenedAtNanos = clock(), buzzes = emptyList(), answerAttempt = null)
 
-    private fun nextPhase(event: GameEvent, oldState: GameState): GamePhase = when (event) {
+    private fun nextPhase(event: GameEvent, oldState: GameState): GamePhase {
+        _state.groupQuestion?.let { return it.phase }
+        if (_state.auction == null) {
+            _state.directQuestion?.let { direct ->
+                return when (direct.stage) {
+                    DirectStage.Announcement -> GamePhase.RevealingDirectQuestion
+                    DirectStage.Answer -> GamePhase.DirectAnswering
+                    DirectStage.Result -> GamePhase.ShowingDirectResult
+                }
+            }
+            _state.secretQuestion?.let { secret ->
+                return when {
+                    secret.selectedPrice != null -> GamePhase.ShowingSecretAward
+                    secret.recipientId != null -> GamePhase.SecretPrice
+                    else -> GamePhase.SecretAssignment
+                }
+            }
+        }
+        if (oldState.groupQuestion != null || oldState.secretQuestion != null ||
+            (oldState.directQuestion != null && oldState.auction == null)
+        ) return afterQuestion()
+        return when (event) {
+        is DirectEvent, is SecretEvent -> _phase
         is StartGame, is NextRound -> _state.finalRound?.phase
             ?: if (_state.isGameOver) GamePhase.GameOver else GamePhase.ChoosingPlayer
         is FinalEvent -> _state.finalRound?.phase ?: GamePhase.RoundEnd
@@ -482,6 +554,8 @@ class GameEngine(
         is PauseTimer, is ResumeTimer,
         is PlayerJoined, is PlayerRenamed,
         is TimerTick, is AdjustPlayerScore, is AnswerTimerTick, is SubmitPoint -> _phase
+    }
+
     }
 
     private fun afterQuestion() = when {

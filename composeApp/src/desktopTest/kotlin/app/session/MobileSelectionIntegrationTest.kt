@@ -327,7 +327,7 @@ class MobileSelectionIntegrationTest {
             edt { controller.chooseAnsweringPlayer(id) }
             val view = awaitPhase("PlayerAnswering")
             val point = view["point"]
-            assertFalse(view.toString().contains("secret"))
+            assertFalse(view.toString().contains("secret.png"))
             val url = URI("http://localhost:${alice.port}/point-image/${point["imageRef"].asText()}")
             val png = url.toURL().openStream().use { ImageIO.read(it) }
             assertEquals(1600, png.width)

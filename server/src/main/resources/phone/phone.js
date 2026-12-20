@@ -94,8 +94,14 @@
     return socket && socket.readyState === WebSocket.OPEN && identified && fresh;
   }
   function hasPending(type, turnId) {
+    const step = view?.secretQuestion?.step ?? collection()?.step;
+    const attemptId = view?.choice?.attemptId ?? view?.point?.attemptId;
     for (const command of pending.values()) {
-      if (command.type === type && command.turnId === turnId) return true;
+      if (command.type !== type || command.turnId !== turnId) continue;
+      if (command.step != null && command.step !== step) continue;
+      if (command.attemptId != null && command.attemptId !== attemptId) continue;
+      if (command.selectionTurn != null && command.selectionTurn !== view?.board?.selectionTurn) continue;
+      return true;
     }
     return false;
   }
@@ -168,45 +174,146 @@
   bid.addEventListener('click', () => sendCommand('bid', { turnId: bidTurn, amount: Number(amount.value) }));
   pass.addEventListener('click', () => sendCommand('pass', { turnId: bidTurn }));
 
-  const stake = el('stake'), editor = el('final-text');
-  let finalIndex = null, themeStep = null, completedStep = null;
-  let edit = null, draftTimer = null;
+  let secretStep = null, decidedSecretStep = null;
+  const secretPrice = el('secret-price');
+  function secretAllowed(type) {
+    const s = view?.secretQuestion;
+    return connected() && s?.step && !view.paused && view.actions[type] &&
+      decidedSecretStep !== s.step && !hasPending(type);
+  }
+  function validSecretPrice() {
+    const s = view?.secretQuestion, value = Number(secretPrice.value);
+    return s && /^[0-9]+$/.test(secretPrice.value) && value >= s.minimum && value <= s.maximum &&
+      (s.priceStep > 0 ? (value - s.minimum) % s.priceStep === 0 : value === s.minimum || value === s.maximum);
+  }
+  function renderSecret() {
+    const s = connected() && view.secretQuestion;
+    el('secret').hidden = !s;
+    if (!s) {
+      secretStep = decidedSecretStep = null;
+      secretPrice.value = '';
+      el('secret-recipients').replaceChildren();
+      return;
+    }
+    el('secret-status').textContent = view.status;
+    el('secret-clock').textContent = s.remaining == null ? '' : s.remaining + ' s';
+    el('secret-theme').textContent = s.theme ?? '';
+    el('secret-range').textContent = s.minimum == null ? '' :
+      s.minimum === s.maximum ? String(s.minimum) : s.minimum + '–' + s.maximum + (s.priceStep > 0 ? ' (step ' + s.priceStep + ')' : '');
+    el('secret-result').textContent = s.price == null ? '' : 'Price: ' + s.price;
+    el('secret-solo').hidden = !s.soloException;
+    const recipients = el('secret-recipients');
+    if (secretStep !== s.step) {
+      secretStep = s.step;
+      secretPrice.value = s.minimum == null ? '' : String(s.minimum);
+      recipients.replaceChildren();
+      for (const recipient of s.candidates) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = recipient.name;
+        button.addEventListener('click', () => {
+          if (secretAllowed('assignSecret') && view.secretQuestion.step === s.step)
+            sendCommand('assignSecret', { step: s.step, recipientId: recipient.id });
+        });
+        recipients.append(button);
+      }
+    }
+    for (const button of recipients.querySelectorAll('button')) button.disabled = !secretAllowed('assignSecret');
+    el('secret-price-controls').hidden = !(s.step && s.stage === 'price');
+    secretPrice.disabled = el('secret-minimum').disabled = el('secret-maximum').disabled = !secretAllowed('chooseSecretPrice');
+    el('confirm-secret-price').disabled = secretPrice.disabled || !validSecretPrice();
+  }
+  secretPrice.addEventListener('input', renderSecret);
+  for (const [id, bound] of [['secret-minimum', 'minimum'], ['secret-maximum', 'maximum']]) {
+    el(id).addEventListener('click', () => {
+      if (!secretAllowed('chooseSecretPrice')) return;
+      const s = view.secretQuestion;
+      const maximum = s.priceStep > 0 ? s.minimum + Math.floor((s.maximum - s.minimum) / s.priceStep) * s.priceStep : s.maximum;
+      secretPrice.value = String(bound === 'maximum' ? maximum : s.minimum);
+      renderSecret();
+    });
+  }
+  el('confirm-secret-price').addEventListener('click', () => {
+    if (secretAllowed('chooseSecretPrice') && validSecretPrice())
+      sendCommand('chooseSecretPrice', { step: view.secretQuestion.step, amount: Number(secretPrice.value) });
+  });
 
-  function resetFinal() {
+  function renderDirect() {
+    const d = connected() && view.directQuestion;
+    el('direct').hidden = !d || d.kind === 'Auction';
+    if (!d) return;
+    el('direct-kind').textContent = d.kind === 'NoRisk' ? 'No risk' : 'Secret';
+    el('direct-player').textContent = d.player ?? '';
+    el('direct-award').textContent = 'Potential award: ' + d.award;
+    el('direct-clock').textContent = d.remaining == null ? '' : d.remaining + ' s';
+    el('direct-delta').textContent = d.delta == null ? '' : (d.delta > 0 ? '+' : '') + d.delta;
+    el('direct-status').textContent = view.status;
+  }
+
+  function renderGroup() {
+    const g = connected() && view.groupQuestion;
+    el('group').hidden = !g;
+    el('collection-clock').textContent = g && g.remaining > 0 ? g.remaining + ' s' : '';
+    if (!g) return;
+    el('group-kind').textContent = g.kind === 'StakeAll' ? 'Stakes for all' :
+      g.kind === 'FirstCorrect' ? 'For all · Race' : 'For all';
+    el('group-theme').textContent = g.theme ?? '';
+    el('group-price').textContent = g.price == null ? '' : 'Price: ' + g.price;
+    el('group-status').textContent = view.status;
+    el('group-race-help').hidden = g.kind !== 'FirstCorrect' || view.phase !== 'GroupAnswering';
+  }
+
+  function collection() { return view?.groupQuestion ?? view?.finalRound; }
+  const stake = el('stake'), editor = el('final-text');
+  let collectionKey = null, themeStep = null, completedStep = null;
+  let edit = null, draftTimer = null, editStep = null;
+
+  function resetCollection() {
     clearTimeout(draftTimer);
-    draftTimer = edit = finalIndex = themeStep = completedStep = null;
+    draftTimer = edit = collectionKey = themeStep = completedStep = editStep = null;
     editor.value = stake.value = '';
     el('final-themes').replaceChildren();
     el('final').hidden = true;
   }
 
   function allowed(type) {
-    const f = view?.finalRound;
+    const f = collection();
     return connected() && f && view.actions[type] && !view.paused &&
       completedStep !== f.step && !hasPending(type);
   }
 
-  function renderFinal() {
-    const f = view?.finalRound;
+  function renderCollection() {
+    const f = collection();
     if (!f || view.choice || view.point || !connected()) {
-      if (!el('final').hidden) resetFinal();
+      if (!el('final').hidden) resetCollection();
       return;
     }
-    // A slow connection can miss all intermediate snapshots between consecutive finals.
-    if (finalIndex !== f.roundIndex) resetFinal();
-    finalIndex = f.roundIndex;
+    // A conflated snapshot can jump directly between regular collections in one round.
+    const key = view.groupQuestion ? 'group/' + f.questionId : 'final/' + f.roundIndex;
+    if (collectionKey !== key) resetCollection();
+    collectionKey = key;
+    if (editStep !== f.step) {
+      clearTimeout(draftTimer);
+      draftTimer = null;
+      // An in-flight edit from the retired step can no longer be accepted.
+      if (edit && f.version != null && edit.version > f.version) edit.version = f.version;
+      editStep = f.step;
+    }
     el('final').hidden = false;
     el('final-status').textContent = view.status;
+    el('answer-help').textContent = f.kind === 'FirstCorrect' ?
+      'Only an explicit Submit enters the race. Saved drafts do not enter. Blank answers cannot be submitted.' :
+      'When time runs out or the host closes answers, your last saved draft is submitted automatically. A blank draft counts as no answer.';
     const themes = el('final-themes');
     if (themeStep !== f.step) {
       themeStep = f.step;
       themes.replaceChildren();
-      for (const theme of f.themes) {
+      for (const theme of f.themes ?? []) {
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = (theme.id + 1) + '. ' + theme.name;
         button.addEventListener('click', () => {
-          if (allowed('removeTheme') && f.step === view.finalRound.step)
+          if (allowed('removeTheme') && f.step === collection().step)
             sendCommand('removeTheme', { step: f.step, themeId: theme.id });
         });
         themes.append(button);
@@ -241,7 +348,8 @@
       edit.version = f.version;
     }
     if (f.version === edit.version && editor.value === f.draft) edit.dirty = edit.conflict = false;
-    editor.disabled = el('submit-answer').disabled = !allowed('submit');
+    editor.disabled = !allowed('submit');
+    el('submit-answer').disabled = editor.disabled || (f.kind === 'FirstCorrect' && !editor.value.trim());
     const status = el('save-status');
     status.dataset.saved = String(!edit.dirty && f.version > 0);
     status.textContent = edit.conflict ? 'Not saved. Edit again or submit this text.' :
@@ -250,24 +358,26 @@
   }
 
   function validStake() {
-    return /^[0-9]+$/.test(stake.value) && Number(stake.value) >= 1 && Number(stake.value) <= view.finalRound.limit;
+    return /^[0-9]+$/.test(stake.value) && Number(stake.value) >= 1 && Number(stake.value) <= collection().limit;
   }
-  stake.addEventListener('input', renderFinal);
+  stake.addEventListener('input', renderCollection);
   el('all-in').addEventListener('click', () => {
     if (!allowed('confirmStake')) return;
-    stake.value = String(view.finalRound.limit);
-    renderFinal();
+    stake.value = String(collection().limit);
+    renderCollection();
   });
   el('confirm-stake').addEventListener('click', () => {
     if (allowed('confirmStake') && validStake())
-      sendCommand('confirmStake', { step: view.finalRound.step, amount: Number(stake.value) });
+      sendCommand('confirmStake', { step: collection().step, amount: Number(stake.value) });
   });
 
   // At most four drafts per second and one outstanding draft. A submit bypasses the delay.
   function scheduleDraft() {
     if (draftTimer != null || !edit?.dirty || edit.conflict || !allowed('draft') || hasPending('submit')) return;
-    if (edit.version !== view.finalRound.version) return; // Wait for the saved snapshot too.
+    if (edit.version !== collection().version) return; // Wait for the saved snapshot too.
+    const key = collectionKey, step = collection().step;
     draftTimer = setTimeout(() => {
+      if (key !== collectionKey || step !== collection()?.step) return;
       draftTimer = null;
       if (edit?.dirty && !edit.conflict && allowed('draft') && !hasPending('submit')) writeAnswer('draft');
     }, 250);
@@ -275,24 +385,24 @@
   function writeAnswer(type) {
     clearTimeout(draftTimer);
     draftTimer = null;
-    sendCommand(type, { step: view.finalRound.step, version: ++edit.version, text: editor.value });
+    sendCommand(type, { step: collection().step, version: ++edit.version, text: editor.value });
   }
   editor.addEventListener('input', () => {
     if (!edit || editor.disabled) return;
     edit.dirty = true;
     edit.conflict = false;
-    renderFinal();
+    renderCollection();
   });
   el('submit-answer').addEventListener('click', () => {
-    if (edit && allowed('submit')) writeAnswer('submit');
+    if (edit && allowed('submit') && !el('submit-answer').disabled) writeAnswer('submit');
   });
 
-  function finalResult(command, message) {
-    if (!command.step || !view?.finalRound || command.finalIndex !== finalIndex) return;
+  function collectionResult(command, message) {
+    if (!command.step || !collection() || command.collectionKey !== collectionKey || command.step !== collection().step) return;
     if (message.outcome === 'accepted') {
       if (command.type !== 'draft') completedStep = command.step;
     } else if (edit && command.version != null) {
-      edit.version = view.finalRound.version;
+      edit.version = collection().version;
       edit.conflict = edit.dirty = true;
     }
   }
@@ -310,7 +420,7 @@
       submitChoice.disabled = true;
       return;
     }
-    const key = choice.attemptId ?? (view.finalRound.roundIndex + '/' + choice.questionId);
+    const key = view.directQuestion ? choice.questionId : (choice.attemptId ?? choice.questionId);
     if (choiceDraft?.key !== key) {
       choiceDraft = { key, optionId: null, submitted: false };
       options.replaceChildren();
@@ -346,8 +456,9 @@
     status.textContent = choice.verdict ? view.status : locked ? 'Answer submitted' :
       sending ? 'Submitting…' : view.paused ? 'Paused' : 'Choose one answer';
     el('choice-help').textContent = choice.verdict ? '' :
-      locked ? (view.finalRound ? 'Waiting for review' : 'Checking your answer…') :
-      view.finalRound ? 'Only submitted answers count. Your choice stays private until review.' :
+      locked ? (collection() ? 'Waiting for review' : 'Checking your answer…') :
+      view.groupQuestion?.kind === 'FirstCorrect' ? 'Only an explicit Submit enters the race. Saved drafts do not enter. Your choice stays private.' :
+      collection() ? 'Only submitted answers count. Your choice stays private until review.' :
       'You can change your choice until you submit. Scoring is automatic.';
     submitChoice.hidden = locked;
     submitChoice.disabled = disabled || choiceDraft.optionId == null;
@@ -357,7 +468,7 @@
     if (!connected() || submitChoice.disabled || !view.choice) return;
     const { questionId, attemptId } = view.choice;
     const turn = attemptId ? { attemptId } :
-      { step: view.finalRound.step, version: view.finalRound.version + 1 };
+      { step: collection().step, version: collection().version + 1 };
     sendCommand('submit', { ...turn, questionId, optionId: choiceDraft.optionId });
   });
 
@@ -365,7 +476,7 @@
     if (!connected() || !view.point || view.point.imageRef !== draft.ref) return;
     const { questionId, attemptId } = view.point;
     const turn = attemptId ? { attemptId } :
-      { step: view.finalRound.step, version: view.finalRound.version + 1 };
+      { step: collection().step, version: collection().version + 1 };
     sendCommand('submit', { ...turn, questionId, ...draft.spot }, draft);
   });
 
@@ -383,9 +494,12 @@
       el('score').hidden = false;
     }
     renderAuction();
-    renderFinal();
+    renderSecret();
+    renderDirect();
+    renderGroup();
+    renderCollection();
     renderChoice();
-    renderPoint(online && view.point, !!view?.finalRound, view?.paused, hasPending('submit'), view?.actions.submit);
+    renderPoint(online && view.point, !!collection(), view?.paused, hasPending('submit'), view?.actions.submit);
     const choosing = view?.phase === 'ChoosingQuestion';
     const board = choosing ? view.board : null;
     el('board').hidden = !board;
@@ -393,7 +507,8 @@
     el('choosing').hidden = !chooser;
     if (el('chooser').textContent !== chooser) el('chooser').textContent = chooser;
     // Keep Buzz in place from the reveal through any Late Buzz and reopened Buzz Window.
-    el('question-controls').hidden = !!view?.auction || !!view?.choice || !!view?.point ||
+    el('question-controls').hidden = !!view?.auction || !!view?.directQuestion || !!view?.secretQuestion ||
+      !!view?.groupQuestion || !!view?.choice || !!view?.point ||
       !['RevealingQuestion', 'ShowingQuestion', 'PlayerAnswering', 'ShowingRejectedOption'].includes(view?.phase);
     const key = JSON.stringify(board);
     // Keep price nodes and focus when only scores/status/revision change.
@@ -428,8 +543,9 @@
     }
     // Snapshot eligibility is advisory. A fresh Buzz Window must accept a Buzz
     // even before its enabling snapshot arrives at this phone.
-    el('buzz').disabled = !online || !!view.auction || hasPending('buzz');
-    el('skip').disabled = !online || !!view.auction || hasPending('skip');
+    const special = !!view?.auction || !!view?.directQuestion || !!view?.secretQuestion || !!view?.groupQuestion;
+    el('buzz').disabled = !online || special || hasPending('buzz');
+    el('skip').disabled = !online || special || hasPending('skip');
   }
   function disconnect() {
     // Retire this socket before close() so even a delayed close cannot affect its replacement.
@@ -437,7 +553,8 @@
     socket = null;
     clearTimeout(handshakeTimer);
     clearPending();
-    resetFinal();
+    resetCollection();
+    secretStep = decidedSecretStep = null;
     identified = fresh = false;
     selectedTurn = null;
     if (old && old.readyState !== WebSocket.CLOSED) old.close();
@@ -505,7 +622,9 @@
           if (message.outcome === 'accepted') command.point.submitted = true;
         } else if (command.choice) {
           if (command.choice === choiceDraft && message.outcome === 'accepted') choiceDraft.submitted = true;
-        } else finalResult(command, message);
+        } else if (command.type === 'assignSecret' || command.type === 'chooseSecretPrice') {
+          if (command.step === view?.secretQuestion?.step && message.outcome === 'accepted') decidedSecretStep = command.step;
+        } else collectionResult(command, message);
         // A result can arrive before the snapshot that removes this board.
         if (command.type === 'select' && message.outcome === 'accepted') {
           selectedTurn = command.selectionTurn;
@@ -534,7 +653,8 @@
       reconnect(ws, 'No acknowledgement. Command outcome uncertain. Refreshing state…');
     }, 5000);
     pending.set(id, {
-      type, timer, turnId: fields.turnId, selectionTurn: fields.selectionTurn, step: fields.step, version: fields.version, finalIndex,
+      type, timer, turnId: fields.turnId, selectionTurn: fields.selectionTurn, step: fields.step, version: fields.version, collectionKey,
+      attemptId: fields.attemptId,
       point, choice: fields.optionId != null ? choiceDraft : null
     });
     el('result').textContent = '';

@@ -66,6 +66,8 @@ sealed interface Panel {
         val stake: Int?,
         val scoreChange: Int?,
         val image: ShownItem? = null,
+        val baseLabel: String = "Stake",
+        val outcomeLabel: String? = null,
     ) : Panel
 
     data class FinalStandings(val rows: List<Standing>) : Panel
@@ -102,6 +104,7 @@ sealed interface Panel {
         val fitsText: Boolean,
         /** For an auction [price] is the winning bid, not the board price. */
         val winner: String?,
+        val priceLabel: String? = null,
     ) : Panel
 
     data class Answer(
@@ -119,7 +122,10 @@ sealed interface Panel {
 }
 
 data class BidEntry(val player: String, val amount: Int?, val allIn: Boolean)
-data class AuctionResult(val winner: String, val bid: Int, val delta: Int, val paused: Boolean)
+data class AuctionResult(
+    val winner: String, val bid: Int, val delta: Int, val paused: Boolean,
+    val baseLabel: String = "Winning bid",
+)
 
 /** A question or answer item as a window shows it. */
 data class ShownItem(
@@ -214,6 +220,7 @@ sealed interface HostControls {
         val judgment: FinalJudgment?,
         val skipMedia: MediaSlot?,
         val replayStep: UUID?,
+        val secretPrice: SecretPriceProxy? = null,
     ) : HostControls
 
     data class RoundEnd(val lastRound: Boolean) : HostControls
@@ -265,7 +272,7 @@ fun audienceViews(
     val standings = if (showResults) finalStandings(state) else null
     val players = playerViews(state, showResults)
 
-    fun panelFor(host: Boolean): Panel? = state.finalPanel(host, pointPicture) ?: question?.let {
+    fun panelFor(host: Boolean): Panel? = state.specialPanel(host, pointPicture) ?: state.finalPanel(host, pointPicture) ?: question?.let {
         questionPanel(state, phase, it, playback, host, pointPicture)
     }
 
@@ -279,7 +286,7 @@ fun audienceViews(
         else -> Panel.Board(board)
     }
 
-    val hostAnswer = question?.answer?.takeUnless { phase == GamePhase.Auction }
+    val hostAnswer = question?.answer?.takeUnless { phase.hidesQuestionContent }
     val suggestion = when (hostPanel) {
         is Panel.Question -> hostPanel.items.firstNotNullOfOrNull { it.suggestion() }
         is Panel.FinalReview -> hostPanel.image?.suggestion()
@@ -300,7 +307,7 @@ fun audienceViews(
                 is Panel.FinalStandings -> STANDINGS_TITLE
                 is Panel.Auction -> "Auction"
                 is Panel.Answer -> "Answer"
-                is Panel.FinalSetup, is Panel.FinalReview -> "Final Round"
+                is Panel.FinalSetup, is Panel.FinalReview -> if (state.finalRound != null) "Final Round" else "Special Question"
                 else -> "Current Question"
             },
             panel = hostPanel,
@@ -366,7 +373,8 @@ private fun questionPanel(
                 history.asReversed().map { BidEntry(state.findPlayer(it.playerId)!!.name, it.amount, it.allIn) },
             )
         }
-        GamePhase.ShowingAnswer, GamePhase.ShowingFinalAnswer -> Panel.Answer(
+        GamePhase.ShowingAnswer, GamePhase.ShowingFinalAnswer,
+        GamePhase.ShowingDirectResult, GamePhase.ShowingGroupAnswer -> Panel.Answer(
             answer = question.answer,
             items = when (val answer = question.answer) {
                 is PackAnswer.Simple -> items.shown(playback.media)
@@ -380,22 +388,30 @@ private fun questionPanel(
             ownsSound = !host,
             result = state.auction?.let {
                 AuctionResult(state.findPlayer(it.leaderId!!)!!.name, it.bid!!, it.delta!!, state.isTimerPaused)
+            } ?: state.directQuestion?.let {
+                AuctionResult(state.findPlayer(it.playerId)!!.name, it.correctAward, it.delta!!,
+                    state.isTimerPaused, "Potential award")
             },
         )
         else -> {
             // The host sees the answer while the question plays; the room only once it is shown.
             val point = (question.answer as? PackAnswer.Point)?.takeIf { host }
             Panel.Question(
-                theme = theme,
-                price = state.auction?.bid ?: question.price.takeUnless { phase == GamePhase.FinalAnswering },
-                winner = state.auction?.leaderId?.let { state.findPlayer(it)!!.name },
-                items = items.shown(playback.media, point, state.answerAttempt?.point.takeIf { host }, picture),
+                theme = state.secretQuestion?.theme ?: theme,
+                price = state.directQuestion?.correctAward ?: question.price.takeUnless { phase == GamePhase.FinalAnswering },
+                winner = state.directQuestion?.playerId?.let { state.findPlayer(it)!!.name },
+                priceLabel = state.directQuestion?.takeUnless { state.auction != null }?.let { "Potential award" },
+                items = items.shown(playback.media, point, if (host) {
+                    state.answerAttempt?.point ?: state.groupQuestion?.takeIf {
+                        it.kind == com.sick.model.GroupKind.FirstCorrect && phase == GamePhase.GroupAnswering
+                    }?.let { group -> group.pending?.let { group.answers[it]?.point } }
+                } else null, picture),
                 options = (question.answer as? PackAnswer.Select)?.options?.map {
                     if (host) it else it.copy(correct = false)
                 },
                 revealCorrectOption = host,
                 rejectedOptionId = state.answerAttempt?.optionId?.takeIf { phase == GamePhase.ShowingRejectedOption },
-                timer = timerView(state, phase),
+                timer = timerView(state, phase, playback),
                 ownsSound = !host,
                 fitsText = !host,
             )
@@ -404,7 +420,7 @@ private fun questionPanel(
 }
 
 /** Attaches [media] to the playable item it plays, counted in play order, and [point] to the first image. */
-private fun List<QuestionDisplayItem>.shown(
+internal fun List<QuestionDisplayItem>.shown(
     media: MediaSlot?,
     point: PackAnswer.Point? = null,
     submittedPoint: ImagePoint? = null,
@@ -423,10 +439,12 @@ private fun List<QuestionDisplayItem>.shown(
     }
 }
 
-private fun timerView(state: GameState, phase: GamePhase): TimerView? = when (phase) {
+private fun timerView(state: GameState, phase: GamePhase, playback: PlaybackView): TimerView? = when (phase) {
     GamePhase.FinalAnswering -> TimerView(checkNotNull(state.finalRound).seconds, state.isTimerPaused)
+    GamePhase.GroupAnswering -> TimerView(checkNotNull(state.groupQuestion).seconds, state.isTimerPaused,
+        mediaHold = playback.mediaHold)
     GamePhase.ShowingQuestion -> questionTimer(state)
-    GamePhase.PlayerAnswering -> answerTimer(state)
+    GamePhase.PlayerAnswering, GamePhase.DirectAnswering -> answerTimer(state)
     else -> null
 }
 
@@ -434,11 +452,12 @@ private fun questionTimer(state: GameState) = TimerView(state.timerRemaining, st
 
 private fun answerTimer(state: GameState) =
     if (state.answerAttempt?.point == null) {
-        TimerView(state.answerTimerRemaining, state.isTimerPaused, state.auctionMediaHold)
+        TimerView(state.answerTimerRemaining, state.isTimerPaused,
+            state.directQuestion?.mediaHold ?: state.auctionMediaHold)
     } else null
 
 private fun playerViews(state: GameState, showResults: Boolean): List<PlayerView> {
-    val ready = state.finalReady()
+    val ready = if (state.groupQuestion != null) state.groupReady() else state.finalReady()
     val reactions = state.buzzes.associate { it.playerId to it.reactionMillis }
     return state.players.map { player ->
         PlayerView(
@@ -480,6 +499,9 @@ private fun hostControls(state: GameState, phase: GamePhase, playback: PlaybackV
     fun choice(id: UUID) = PlayerChoice(id, checkNotNull(nameOf(id)))
     return when (phase) {
         is GamePhase.Final -> state.finalControls(playback)
+        is GamePhase.Group, GamePhase.SecretAssignment, GamePhase.SecretPrice, GamePhase.ShowingSecretAward,
+        GamePhase.RevealingDirectQuestion, GamePhase.DirectAnswering, GamePhase.ShowingDirectResult ->
+            state.specialControls(playback)
         GamePhase.Lobby -> HostControls.Lobby(canStart = hasPack && state.players.isNotEmpty())
         GamePhase.ChoosingPlayer -> HostControls.ChoosingPlayer(
             state.lowestScoreCandidates().map { PlayerChoice(it.id, it.name, highlighted = it.id == state.activePlayerId) },

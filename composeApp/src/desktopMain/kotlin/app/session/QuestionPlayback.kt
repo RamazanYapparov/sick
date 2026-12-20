@@ -13,6 +13,11 @@ import com.sick.event.AnswerTimerTick
 import com.sick.event.AuctionExpired
 import com.sick.event.AuctionTick
 import com.sick.event.FinalTick
+import com.sick.event.DirectTick
+import com.sick.event.DirectQuestionRevealed
+import com.sick.event.DirectVerdict
+import com.sick.event.DirectContinue
+import com.sick.event.SecretTick
 import com.sick.event.GameEvent
 import com.sick.event.HostAccepted
 import com.sick.event.HostRejected
@@ -52,6 +57,7 @@ data class PlaybackView(
     val canReplayMedia: Boolean = false,
     /** Last judgement, animated once per revision even if the answer panel closes immediately. */
     val feedback: AnswerFeedback? = null,
+    val mediaHold: Boolean = false,
 )
 
 enum class Verdict { Correct, Wrong, TimedOut }
@@ -119,16 +125,20 @@ class QuestionPlayback(
         get() {
             val answering = phase == GamePhase.PlayerAnswering
             val isQuestion = phase == GamePhase.ShowingQuestion || phase == GamePhase.FinalAnswering ||
+                phase == GamePhase.GroupAnswering || phase == GamePhase.DirectAnswering ||
                 (answering && state.auction != null)
+            val persistentResult = phase == GamePhase.ShowingDirectResult || phase == GamePhase.ShowingGroupAnswer
             val current = track
             val paused = (answering && state.auction == null) || phase == GamePhase.ShowingRejectedOption || state.isTimerPaused
             return PlaybackView(
                 items = items,
                 media = current?.let { MediaSlot(it.index, generation, paused = paused && !it.ended) },
-                canSkipMedia = (isQuestion || phase == GamePhase.ShowingFinalAnswer) && current?.ended == false &&
-                    !(state.auction != null && state.isTimerPaused),
-                canReplayMedia = isQuestion && !state.isTimerPaused && !mediaHold && !state.auctionMediaHold && queueSize > 0,
+                canSkipMedia = (isQuestion || persistentResult || phase == GamePhase.ShowingFinalAnswer) &&
+                    current?.ended == false && !state.isTimerPaused,
+                canReplayMedia = isQuestion && !state.isTimerPaused && !mediaHold &&
+                    !state.auctionMediaHold && state.directQuestion?.mediaHold != true && queueSize > 0,
                 feedback = feedback,
+                mediaHold = mediaHold,
             )
         }
 
@@ -136,10 +146,12 @@ class QuestionPlayback(
         if (closed) return
         phase = transition.phase
         state = transition.state
-        feedback = when (transition.event) {
+        feedback = when (val event = transition.event) {
             is SubmitOption -> transition.feedback(
-                if (checkNotNull(state.submittedOption).correct) Verdict.Correct else Verdict.Wrong
+                if ((checkNotNull(state.currentQuestion).answer as Answer.Select).options[event.optionId].correct)
+                    Verdict.Correct else Verdict.Wrong
             )
+            is DirectVerdict -> transition.feedback(if (event.correct) Verdict.Correct else Verdict.Wrong)
             is HostAccepted -> transition.feedback(Verdict.Correct)
             HostRejected -> transition.feedback(Verdict.Wrong)
             is AnswerTimerExpired -> transition.feedback(Verdict.TimedOut)
@@ -160,23 +172,60 @@ class QuestionPlayback(
             }
             return
         }
-        if (phase is GamePhase.Final) {
+        if (phase == GamePhase.SecretAssignment || phase == GamePhase.SecretPrice ||
+            phase == GamePhase.ShowingSecretAward || phase == GamePhase.RevealingDirectQuestion ||
+            phase == GamePhase.DirectAnswering || phase == GamePhase.ShowingDirectResult) {
+            if (phase != transition.previousPhase) {
+                stopTimers()
+                delayJob?.cancel()
+                clearMedia()
+                when (phase) {
+                    GamePhase.DirectAnswering -> {
+                        startQueue(state.currentQuestion?.contents.orEmpty())
+                        mediaHold = queueSize > 0
+                    }
+                    GamePhase.ShowingDirectResult -> {
+                        startQueue((state.currentQuestion?.answer as? Answer.Simple)?.contents.orEmpty())
+                        answerDelayRemaining = if (queueSize == 0) ANSWER_DELAY_SECONDS else 0
+                    }
+                    else -> feedback = null
+                }
+            }
+            if (state.isTimerPaused) {
+                stopTimers()
+                delayJob?.cancel()
+            } else {
+                consumePausedCompletion()
+                if (phase == GamePhase.DirectAnswering &&
+                    (phase != transition.previousPhase || state.directQuestion?.step != transition.previousState.directQuestion?.step ||
+                        transition.event is DirectQuestionRevealed)) startAnswerTimer()
+                if (phase == GamePhase.ShowingDirectResult &&
+                    (phase != transition.previousPhase || transition.previousState.isTimerPaused)) resumeAnswerDelay()
+                if (transition.event is SubmitPoint) answerTimer?.stop()
+                if (state.secretQuestion?.step != transition.previousState.secretQuestion?.step ||
+                    state.directQuestion?.step != transition.previousState.directQuestion?.step) syncSpecialClock()
+            }
+            return
+        }
+        if (phase is GamePhase.Final || phase is GamePhase.Group) {
             feedback = null
             if (phase != transition.previousPhase) {
                 stopTimers()
                 delayJob?.cancel()
                 clearMedia()
                 when (phase) {
-                    GamePhase.FinalAnswering -> {
+                    GamePhase.FinalAnswering, GamePhase.GroupAnswering -> {
                         startQueue(state.currentQuestion?.contents.orEmpty())
                         mediaHold = queueSize > 0
                     }
-                    GamePhase.ShowingFinalAnswer ->
+                    GamePhase.ShowingFinalAnswer, GamePhase.ShowingGroupAnswer ->
                         startQueue((state.currentQuestion?.answer as? Answer.Simple)?.contents.orEmpty())
                     else -> Unit
                 }
             }
-            if (state.finalRound?.step != transition.previousState.finalRound?.step) syncFinalClock()
+            if (!state.isTimerPaused) consumePausedCompletion()
+            if (state.finalRound?.step != transition.previousState.finalRound?.step ||
+                state.groupQuestion?.step != transition.previousState.groupQuestion?.step) syncFinalClock()
             return
         }
         if (transition.phase != transition.previousPhase) {
@@ -209,7 +258,8 @@ class QuestionPlayback(
     private fun EngineTransition.feedback(verdict: Verdict): AnswerFeedback {
         // Judging clears the Answering Player, including when a wrong answer ends the question.
         val player = checkNotNull(previousState.answeringPlayerId?.let(previousState::findPlayer))
-        val choice = state.answerAttempt?.optionId?.let { state.optionText(it) }
+        val choice = (event as? SubmitOption)?.optionId?.let { state.optionText(it) }
+            ?: state.answerAttempt?.optionId?.let { state.optionText(it) }
         return AnswerFeedback(state.revision, player.name, verdict, choice)
     }
 
@@ -218,8 +268,14 @@ class QuestionPlayback(
         val current = track ?: return
         if (closed || generation != this.generation || index != current.index || current.ended) return
         // A native completion can already be queued when Pause reaches the EDT.
-        endedWhilePaused = state.auction != null && (state.isTimerPaused || engine.state.isTimerPaused)
+        endedWhilePaused = state.isTimerPaused || engine.state.isTimerPaused
         if (!endedWhilePaused) finishTrack(current, resuming = false)
+    }
+
+    private fun consumePausedCompletion() {
+        if (!endedWhilePaused) return
+        endedWhilePaused = false
+        track?.let { finishTrack(it, resuming = true) }
     }
 
     private fun finishTrack(current: Track, resuming: Boolean) {
@@ -229,10 +285,10 @@ class QuestionPlayback(
         }
         track = current.copy(ended = true)
         if (resuming) {
-            // Resume schedules the hold release or result continuation outside the listener.
+            // Resume rebinds the clock or schedules the step-bound hold release.
             mediaHold = false
-        } else if (phase == GamePhase.ShowingAnswer) {
-            engine.process(AnswerShown)
+        } else if (phase == GamePhase.ShowingAnswer || phase == GamePhase.ShowingDirectResult) {
+            engine.process(answerContinuation())
         } else if (mediaHold) {
             endMediaHold()
         }
@@ -242,7 +298,8 @@ class QuestionPlayback(
     fun skipMedia() {
         if (closed || !view.canSkipMedia) return
         track = null
-        if (mediaHold) endMediaHold()
+        if (phase == GamePhase.ShowingDirectResult) engine.process(answerContinuation())
+        else if (mediaHold) endMediaHold()
     }
 
     /** Media Replay: plays the question's media again from the first one while the question timer runs. */
@@ -328,7 +385,8 @@ class QuestionPlayback(
     private fun endMediaHold() {
         mediaHold = false
         when {
-            phase == GamePhase.FinalAnswering -> syncFinalClock()
+            phase == GamePhase.FinalAnswering || phase == GamePhase.GroupAnswering -> syncFinalClock()
+            phase == GamePhase.DirectAnswering -> engine.process(DirectQuestionRevealed(checkNotNull(state.directQuestion).step))
             state.auctionMediaHold -> engine.process(QuestionRevealed)
             else -> startQuestionTimerIfDue(offsetSeconds = 0)
         }
@@ -346,9 +404,14 @@ class QuestionPlayback(
         ).also { it.start(state.timerRemaining) }
     }
 
+    private fun answerContinuation(): GameEvent = if (phase == GamePhase.ShowingDirectResult) {
+        DirectContinue(checkNotNull(state.directQuestion).step)
+    } else AnswerShown
+
     private fun resumeAnswerDelay() {
+        val continuation = answerContinuation()
         if (track != null || answerDelayRemaining == 0) {
-            if (track?.ended != false) after(0, AnswerShown)
+            if (track?.ended != false) after(0, continuation)
             return
         }
         delayJob = scope.launch {
@@ -356,19 +419,38 @@ class QuestionPlayback(
                 delay(1_000)
                 answerDelayRemaining--
             }
-            engine.process(AnswerShown)
+            engine.process(continuation)
         }
     }
 
     /** Only a new step or the end of Media Hold starts a clock. Edits and ticks leave it running. */
     private fun syncFinalClock() {
         finalClock?.cancel()
-        val final = state.finalRound ?: return
-        if (state.isTimerPaused || mediaHold || final.seconds == 0) return
+        val step = state.finalRound?.step ?: state.groupQuestion?.step ?: return
+        val seconds = state.finalRound?.seconds ?: state.groupQuestion!!.seconds
+        if (state.isTimerPaused || mediaHold || seconds == 0) return
         finalClock = scope.launch {
-            for (remaining in final.seconds downTo 1) {
+            for (remaining in seconds downTo 1) {
                 delay(1000)
-                if (engine.process(FinalTick(final.step, remaining)).isLeft()) break
+                if (engine.process(FinalTick(step, remaining)).isLeft()) break
+            }
+        }
+    }
+
+    private fun syncSpecialClock() {
+        finalClock?.cancel()
+        val secret = state.secretQuestion?.takeIf {
+            phase == GamePhase.SecretAssignment || phase == GamePhase.SecretPrice
+        }
+        val direct = state.directQuestion?.takeIf { phase == GamePhase.RevealingDirectQuestion }
+        val step = secret?.step ?: direct?.step ?: return
+        val seconds = secret?.seconds ?: direct!!.seconds
+        if (state.isTimerPaused || seconds == 0) return
+        finalClock = scope.launch {
+            for (remaining in seconds downTo 1) {
+                delay(1000)
+                val event = if (secret != null) SecretTick(step, remaining) else DirectTick(step, remaining)
+                if (engine.process(event).isLeft()) break
             }
         }
     }
@@ -376,9 +458,11 @@ class QuestionPlayback(
     private fun startAnswerTimer() {
         val attempt = checkNotNull(state.answerAttempt)
         if (state.isTimerPaused) return
-        if (state.auctionMediaHold) {
+        if (state.auctionMediaHold || state.directQuestion?.mediaHold == true) {
             // Without playable media release the hold on the next dispatch, never inside the listener.
-            if (!mediaHold) after(0, QuestionRevealed)
+            if (!mediaHold) after(0,
+                if (phase == GamePhase.DirectAnswering) DirectQuestionRevealed(checkNotNull(state.directQuestion).step)
+                else QuestionRevealed)
             return
         }
         if (attempt.point != null) return

@@ -95,6 +95,80 @@ chooses). Options score automatically at full value. A wrong answer or timeout
 costs the whole bid. Both windows show the bid and signed score change.
 Auction answers count towards accuracy but have no Reaction Time.
 
+## Special questions on the regular board
+
+Special questions look like ordinary prices until selected. A host selection
+acts for the Chooser. Only that cell is consumed, and the roster stays fixed
+until the question ends. There is no Buzz, Host Pick, player Skip vote or
+**Skip Answer**. The host can pause clocks and media, adjust live scores, or
+skip without scoring before settlement or group review.
+
+| Type | Who answers | Correct at x1 | Wrong or timeout | Next Chooser |
+| --- | --- | --- | --- | --- |
+| No risk | Chooser alone | Twice the board price | No loss, one miss | Same Chooser |
+| Secret | Assigned player alone | Selected price | Lose selected price | Assigned player |
+| For all | Everyone privately | Board price each | Lose board price each | Same Chooser, or race winner |
+| Stakes for all | Everyone privately | Own private stake | Lose own stake | Same Chooser |
+
+**No risk.** After a three-second announcement, the Chooser has one
+25-second attempt. Answer during the first media playback; the clock starts
+when playback ends, fails or is skipped. Replay uses answer time. At a price
+of 300, the host can award 300, 600 or 1200. An Answer Option scores
+automatically for 600. A submitted Point Answer stops the clock for judgment.
+A wrong answer or timeout ends the question even though no points are lost.
+
+**Secret.** The Chooser has 30 seconds to assign the question. Normally they
+must choose someone else; Packs may allow self-assignment. A sole candidate is
+assigned automatically. In solo play, the game announces the exception and
+assigns the Chooser. Timeout chooses an eligible recipient randomly.
+Assignment immediately transfers the next choice, even after a loss or skip.
+
+The recipient has 30 seconds to choose a price, independent of their score.
+Fixed prices resolve automatically; timeout chooses the minimum. Without a
+Pack price, use the lowest and highest positive prices in the round, including
+played cells. A stepped range offers only `minimum + n × step` values within
+its bounds; an unstepped range offers its endpoints.
+
+Ordinary Secret hides its theme and price choices until assignment.
+`secretPublicPrice` shows them first. `secretNoQuestion` hides the price until
+assignment, then awards the resolved amount once, without an answer, multiplier
+or accuracy entry. Its result stays visible until the host continues.
+Other Secrets use the same announcement and single attempt as No risk,
+playing for the selected price.
+
+**For all.** A three-second announcement opens 45 seconds of private answers,
+including for players at zero or below. Text drafts follow the same saved,
+versioned rules as finals. Submit locks the full text; when collection closes,
+the latest saved text counts. Options and points count only after Submit.
+Only readiness is public during ordinary collection. Review starts with the
+lowest score, frozen when collection closes, with roster order breaking ties.
+A name appears for one second before its answer. Missing answers and options
+score automatically; the host judges text and points and advances manually.
+The Shared Display gets the solution only after all results.
+
+In **first-correct races**, only explicit, nonblank submissions enter, in the
+order the engine receives them. The host privately judges the earliest
+unresolved answer while other players may still submit. Scores and verdicts
+stay hidden until collection closes. The first confirmed correct answer wins:
+only earlier misses and the winner count, and the winner chooses next.
+Later submissions and non-submitters remain unchanged. If nobody wins, only
+submitted misses count. Drafts alone never enter a race.
+
+**Stakes for all.** Before the announcement, each player privately confirms a
+stake within 30 seconds, limited to `max(1, score)` frozen when betting opens.
+Scores of 1 or less get 1 automatically. **All in** only fills the field.
+Timeout or early close assigns 1 to unconfirmed players. No host proxy is
+available for private stakes. Collection and review then follow ordinary
+For all rules, using each stake instead of the board price.
+
+The host's x0.5 (rounded up), x1 and x2 apply to the effective correct award.
+Answer Options always use x1. Wrong answers lose the full applicable amount,
+except No risk. Both windows show the base amount separately from the signed
+score change. Judged answers count towards accuracy, never Reaction Time.
+Private stakes and answers are discarded on exit, reset or Pack replacement.
+Regular question completion returns to the board or RoundEnd, not the final's
+whole-round completion flow.
+
 ## Final rounds
 
 A Pack can begin with a final or have several in any order. All registered
@@ -229,6 +303,9 @@ Support for the format is partial. sick supports regular rounds and finals with 
 
 - regular questions: players buzz and answer aloud, mark a Point Answer or submit an automatically scored Answer Option
 - public auctions in regular rounds (`type="stake"` or legacy `<type name="auction" />` with a scenario)
+- No risk (`noRisk`, `forYourself`, legacy `sponsored`)
+- Secret (`secret`, `secretPublicPrice`, `secretNoQuestion`, legacy `cat` and `bagcat`)
+- private group answers (`forAll`, including `completionMode="firstCorrect"`) and private stakes (`stakeAll`) in regular rounds
 - text, image, audio and video content, from the pack or from a URL
 - answers with options (`answerType="select"`) and Point Answers on an image (`answerType="point"`)
 
@@ -238,11 +315,12 @@ each named theme is eligible. It must have an absent or empty type, `simple`,
 
 The loader skips unsupported content.
 
-- private `stakeAll` questions in regular rounds, cat-in-the-bag (secret) questions and no-risk questions
 - question types it does not know, and questions whose media file is missing from the pack
 - option questions without a matching key or with anything other than one text item per option
 
-In regular rounds the first Buzz wins on "For all" questions. HTML content is not rendered. A Pack loads if at least one playable round remains.
+Legacy scenarios split question and answer at the first marker, including
+ordinary questions and auctions. HTML content is not rendered. A Pack loads
+if at least one playable round remains.
 
 ## Build
 

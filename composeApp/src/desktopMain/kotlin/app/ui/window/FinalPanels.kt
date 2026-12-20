@@ -75,11 +75,13 @@ internal fun FinalReviewPanel(panel: Panel.FinalReview) = FinalCard {
             fontSize = sizes.title, color = Color.White, textAlign = TextAlign.Center,
         )
     }
-    panel.stake?.let { Text("Stake  $it", color = Palette.InfoText, fontSize = sizes.title) }
+    panel.stake?.let { Text("${panel.baseLabel}  $it", color = Palette.InfoText, fontSize = sizes.title) }
     panel.scoreChange?.let { delta ->
         val correct = delta > 0
+        val label = panel.outcomeLabel ?: if (correct) "Correct" else "Wrong"
+        val signedDelta = if (delta >= 0) "+$delta" else delta.toString()
         Text(
-            if (correct) "Correct  +$delta" else "Wrong  $delta",
+            "$label  $signedDelta",
             fontSize = sizes.timer, fontWeight = FontWeight.Bold,
             color = if (correct) Palette.PlayerAnsweringText else Palette.TimerColor,
         )

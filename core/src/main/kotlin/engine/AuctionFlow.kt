@@ -2,7 +2,6 @@ package com.sick.engine
 
 import com.sick.event.*
 import com.sick.model.*
-import com.sick.service.ScoreMultiplier
 import java.util.UUID
 
 internal fun GameState.startAuction(): GameState = withAuctionTurn(
@@ -30,10 +29,11 @@ internal fun GameState.advanceAuction(event: AuctionEvent): GameState? {
         is AuctionExpired -> when (current.stage) {
             AuctionStage.TIE -> current.turn(current.tiedIds.random())
             AuctionStage.BIDDING -> current.decide(if (current.canPass) null else current.price)
-            AuctionStage.WINNER -> return copy(
+            AuctionStage.WINNER -> return startDirect(
+                DirectKind.Auction, checkNotNull(current.leaderId), checkNotNull(current.bid), checkNotNull(current.bid),
+            ).openDirect().copy(
                 auction = current.copy(stage = AuctionStage.ANSWER, turnId = UUID.randomUUID()),
-                answerAttempt = AnswerAttempt(checkNotNull(current.leaderId)),
-                auctionMediaHold = true, timerRemaining = 0, answerTimerRemaining = 25,
+                auctionMediaHold = true,
             )
             AuctionStage.ANSWER, AuctionStage.RESULT -> return null
         }
@@ -51,19 +51,3 @@ private fun GameState.withAuctionTurn(next: Auction): GameState {
     )
 }
 
-internal fun GameState.settleAuction(multiplier: ScoreMultiplier?): GameState {
-    val current = checkNotNull(auction)
-    val amount = checkNotNull(current.bid)
-    val delta = multiplier?.applyTo(amount) ?: -amount
-    return copy(
-        players = players.map { player ->
-            if (player.id != current.leaderId) player else player.copy(
-                score = player.score + delta,
-                stats = player.stats.recordAnswer(isCorrect = multiplier != null),
-            )
-        },
-        auction = current.copy(stage = AuctionStage.RESULT, turnId = UUID.randomUUID(), delta = delta),
-        auctionMediaHold = false, answerTimerRemaining = 0,
-        answerAttempt = answerAttempt?.takeIf { it.point != null },
-    )
-}

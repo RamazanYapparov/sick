@@ -17,11 +17,13 @@ data class Question<T: Question.Type>(
         data object Stake : Type
         data object StakeAll : Type
         data object NoRisk : Type
+        data class ForAll(val firstCorrect: Boolean = false) : Type
 
         data class Secret(
             val themeOverride: String?,
             val exceptCurrent: Boolean,
-            val pricingRule: PricingRule?
+            val pricingRule: PricingRule?,
+            val variant: SecretVariant = SecretVariant.Ordinary,
         ) : Type {
             data class PricingRule(
                 val minimum: Int,
@@ -32,6 +34,8 @@ data class Question<T: Question.Type>(
     }
 }
 
+
+enum class SecretVariant { Ordinary, PublicPrice, NoQuestion }
 
 sealed interface Content {
 

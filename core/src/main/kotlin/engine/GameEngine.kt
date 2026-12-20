@@ -97,7 +97,8 @@ class GameEngine(
         return@synchronized applyEvent(event).map { newState ->
             val oldState = _state
             val oldPhase = _phase
-            _previousState = if ((oldState.finalRound != null && newState.finalRound == null) ||
+            _previousState = if ((oldState.finalRound != null &&
+                    oldState.finalRound.questionNumber != newState.finalRound?.questionNumber) ||
                 (oldState.groupQuestion != null && newState.groupQuestion == null) ||
                 (oldState.secretQuestion != null && newState.secretQuestion == null)
             ) oldState.copy(finalRound = null, groupQuestion = null, secretQuestion = null) else oldState
@@ -161,6 +162,7 @@ class GameEngine(
                 PlayerJoined::class,
                 PlayerLeft::class,
                 PlayerRenamed::class,
+                ConfigureGame::class,
                 StartGame::class,
                 AdjustPlayerScore::class,
             )
@@ -232,6 +234,7 @@ class GameEngine(
             is PlayerLeft    -> _state.removePlayer(event.playerId).mapLeft { GameError.PlayerError(it) }.bind()
                 .let { if (it.activePlayerId == event.playerId) it.copy(activePlayerId = null) else it }
             is PlayerRenamed -> _state.renamePlayer(event.playerId, event.newName).mapLeft { GameError.PlayerError(it) }.bind()
+            is ConfigureGame -> _state.copy(settings = event.settings.copy(timers = java.util.Map.copyOf(event.settings.timers)))
             is StartGame, is NextRound -> {
                 val index = if (event == StartGame) 0 else _state.currentRoundIndex + 1
                 val entering = _state.copy(
@@ -521,13 +524,18 @@ class GameEngine(
         ) return afterQuestion()
         return when (event) {
         is DirectEvent, is SecretEvent -> _phase
-        is StartGame, is NextRound -> _state.finalRound?.phase
-            ?: if (_state.isGameOver) GamePhase.GameOver else GamePhase.ChoosingPlayer
+        is StartGame, is NextRound -> _state.finalRound?.phase ?: when {
+            _state.isGameOver -> GamePhase.GameOver
+            _state.currentRound?.type == RoundType.Final -> GamePhase.RoundEnd
+            else -> GamePhase.ChoosingPlayer
+        }
         is FinalEvent -> _state.finalRound?.phase ?: GamePhase.RoundEnd
         is SelectActivePlayer -> GamePhase.ChoosingQuestion
-        is QuestionSelected, is PlayerSelectedQuestion ->
-            if (_state.auction != null) GamePhase.Auction else GamePhase.RevealingQuestion
-        is AuctionEvent -> if (_state.auction?.stage == AuctionStage.ANSWER) GamePhase.PlayerAnswering else GamePhase.Auction
+        is QuestionSelected, is PlayerSelectedQuestion, is AuctionEvent -> when (_state.auction?.stage) {
+            null -> GamePhase.RevealingQuestion
+            AuctionStage.ANSWER -> GamePhase.PlayerAnswering
+            else -> GamePhase.Auction
+        }
         is QuestionRevealed, is RejectedOptionShown ->
             if (_state.auction != null) GamePhase.PlayerAnswering else GamePhase.ShowingQuestion
         is PlayerBuzzed -> GamePhase.PlayerAnswering
@@ -552,7 +560,7 @@ class GameEngine(
         is PlayerLeft -> if (_phase == GamePhase.ChoosingQuestion && oldState.activePlayerId == event.playerId) GamePhase.ChoosingPlayer else _phase
         // Phase-preserving events: every arm keeps the FSM in `_phase`.
         is PauseTimer, is ResumeTimer,
-        is PlayerJoined, is PlayerRenamed,
+        is PlayerJoined, is PlayerRenamed, is ConfigureGame,
         is TimerTick, is AdjustPlayerScore, is AnswerTimerTick, is SubmitPoint -> _phase
     }
 

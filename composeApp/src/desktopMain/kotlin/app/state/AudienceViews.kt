@@ -21,7 +21,7 @@ data class AudienceViews(val host: HostView, val sharedDisplay: SharedDisplayVie
 
 /** What the Shared Display shows the room: board, question and scores, never the answer before it is shown. */
 data class SharedDisplayView(
-    /** "Round 2 / 3", or "Lobby" when there is no round. */
+    /** Round or multi-question final progress, Lobby or Final Standings. */
     val header: String,
     val panel: Panel,
     val players: List<PlayerView>,
@@ -271,6 +271,9 @@ fun audienceViews(
     val showResults = phase == GamePhase.GameOver || (phase == GamePhase.RoundEnd && state.onLastRound)
     val standings = if (showResults) finalStandings(state) else null
     val players = playerViews(state, showResults)
+    val finalProgress = state.finalRound?.takeIf { state.settings.playAllThemes }?.let {
+        "Final · Question ${it.questionNumber} of ${it.totalQuestions}"
+    }
 
     fun panelFor(host: Boolean): Panel? = state.specialPanel(host, pointPicture) ?: state.finalPanel(host, pointPicture) ?: question?.let {
         questionPanel(state, phase, it, playback, host, pointPicture)
@@ -295,7 +298,8 @@ fun audienceViews(
     return AudienceViews(
         host = HostView(
             packName = packName,
-            phaseName = phase.name,
+            phaseName = if (phase == GamePhase.FinalThemeElimination && state.settings.playAllThemes)
+                "FinalThemeSelection" else phase.name,
             board = if (phase == GamePhase.ChoosingQuestion) board else null,
             answerSummary = hostAnswer?.hostSummary()?.plus(listOfNotNull(suggestion)),
             answerImages = if (hostPanel is Panel.Answer) emptyList() else {
@@ -303,7 +307,7 @@ fun audienceViews(
                     .mapNotNull { it.toDisplayItem() as? QuestionDisplayItem.Image }
             },
             controls = hostControls(state, phase, playback, hasPack),
-            panelTitle = when (hostPanel) {
+            panelTitle = finalProgress ?: when (hostPanel) {
                 is Panel.FinalStandings -> STANDINGS_TITLE
                 is Panel.Auction -> "Auction"
                 is Panel.Answer -> "Answer"
@@ -316,7 +320,7 @@ fun audienceViews(
             feedback = playback.feedback,
         ),
         sharedDisplay = SharedDisplayView(
-            header = when {
+            header = finalProgress ?: when {
                 showResults -> STANDINGS_TITLE
                 state.currentRound != null -> "Round ${state.currentRoundIndex + 1} / ${state.pack.rounds.size}"
                 else -> "Lobby"
@@ -457,18 +461,18 @@ private fun answerTimer(state: GameState) =
     } else null
 
 private fun playerViews(state: GameState, showResults: Boolean): List<PlayerView> {
-    val ready = if (state.groupQuestion != null) state.groupReady() else state.finalReady()
+    val groupReady = state.groupReady()
     val reactions = state.buzzes.associate { it.playerId to it.reactionMillis }
     return state.players.map { player ->
         PlayerView(
             id = player.id,
             name = player.name,
             score = player.score,
-            role = when (player.id) {
-                in ready -> QuestionRole.Ready
-                state.answeringPlayerId -> if (state.auction?.stage == AuctionStage.RESULT) null else QuestionRole.Answering
-                in state.failedBuzzPlayerIds -> QuestionRole.Failed
-                in state.skipVotePlayerIds -> QuestionRole.Skipped
+            role = when {
+                player.id in groupReady || state.finalRound?.isReady(player.id) == true -> QuestionRole.Ready
+                player.id == state.answeringPlayerId -> if (state.auction?.stage == AuctionStage.RESULT) null else QuestionRole.Answering
+                player.id in state.failedBuzzPlayerIds -> QuestionRole.Failed
+                player.id in state.skipVotePlayerIds -> QuestionRole.Skipped
                 else -> null
             },
             isChooser = !showResults && player.id == state.activePlayerId,

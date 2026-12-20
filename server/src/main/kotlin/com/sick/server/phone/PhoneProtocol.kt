@@ -62,7 +62,7 @@ internal fun parseMessage(text: String): ClientMessage {
         "pass" -> setOf("type", "requestId", "turnId")
         "assignSecret" -> setOf("type", "requestId", "step", "recipientId")
         "chooseSecretPrice" -> setOf("type", "requestId", "step", "amount")
-        "removeTheme" -> setOf("type", "requestId", "step", "themeId")
+        "removeTheme", "selectFinalTheme" -> setOf("type", "requestId", "step", "themeId")
         "confirmStake" -> setOf("type", "requestId", "step", "amount")
         "draft", "submit" -> if (option || point) {
             val turn = if (node.has("attemptId")) setOf("attemptId") else setOf("step", "version")
@@ -106,10 +106,11 @@ internal fun parseMessage(text: String): ClientMessage {
             val amount = integer("amount")
             fun(player: UUID) = ChooseSecretPrice(step, player, amount)
         }
-        "removeTheme" -> {
+        "removeTheme", "selectFinalTheme" -> {
             val step = uuid("step")
             val theme = integer("themeId")
-            fun(player: UUID) = RemoveTheme(step, player, theme)
+            fun(player: UUID) = if (type == "selectFinalTheme") SelectFinalTheme(step, player, theme)
+                else RemoveTheme(step, player, theme)
         }
         "confirmStake" -> {
             val step = uuid("step")

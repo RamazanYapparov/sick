@@ -3,6 +3,7 @@ package app.state
 import app.session.PlaybackView
 import com.sick.event.*
 import com.sick.model.Answer
+import com.sick.model.FinalRoundState
 import com.sick.model.GameState
 import com.sick.model.ReviewStage
 import com.sick.service.ScoreMultiplier
@@ -19,14 +20,13 @@ data class FinalJudgment(val step: UUID, val direct: Boolean = false) {
         if (direct) DirectVerdict(step, correct = false) else JudgeFinalAnswer(step, correct = false)
 }
 
-internal fun GameState.finalReady(): Set<UUID> {
-    val f = finalRound ?: return emptySet()
-    return when (f.phase) {
-        GamePhase.FinalBetting -> f.stakes.keys
-        GamePhase.FinalAnswering -> f.answers.filterValues { it.locked }.keys
-        else -> emptySet()
-    }
+internal fun FinalRoundState.isReady(player: UUID): Boolean = when (phase) {
+    GamePhase.FinalBetting -> player in stakes
+    GamePhase.FinalAnswering -> answers[player]?.locked == true
+    else -> false
 }
+
+private val GameState.themeTurn get() = if (settings.playAllThemes) "selects a theme" else "removes a theme"
 
 private fun GameState.themeLabel(index: Int) = "${index + 1}. ${checkNotNull(currentRound).themes[index].name}"
 
@@ -35,7 +35,7 @@ internal fun GameState.finalPanel(host: Boolean, picture: PointPicture?): Panel?
     val timer = if (f.seconds > 0) TimerView(f.seconds, isTimerPaused) else null
     return when (f.phase) {
         GamePhase.FinalThemeElimination -> Panel.FinalSetup(
-            f.remover?.let { "${findPlayer(it)!!.name} removes a theme" } ?: "Host chooses who goes next",
+            "${f.remover?.let { findPlayer(it)!!.name } ?: "Host chooses who"} $themeTurn",
             f.themes.map(::themeLabel), timer,
         )
         GamePhase.FinalBetting, GamePhase.RevealingFinalQuestion -> Panel.FinalSetup(
@@ -68,28 +68,33 @@ internal fun GameState.finalControls(playback: PlaybackView): HostControls.Final
     val actions = mutableListOf<FinalAction>()
     var judgment: FinalJudgment? = null
     fun action(label: String, event: FinalHostEvent) {
-        if (!isTimerPaused || event is PauseFinal || event is SkipFinal) actions.add(FinalAction(label, event))
+        if (!isTimerPaused || event is PauseFinal || event is SkipFinal || event is SkipFinalQuestion) {
+            actions.add(FinalAction(label, event))
+        }
     }
-    val ready = "${finalReady().size} / ${f.roster.size} ready"
+    fun readiness() = "${f.roster.count { f.isReady(it) }} / ${f.roster.size} ready"
     val prompt = when (f.phase) {
         GamePhase.FinalThemeElimination -> {
             val player = f.remover
             if (player == null) {
                 f.candidates.forEach { action(findPlayer(it)!!.name, PickRemover(step, it)) }
-                "Tied scores. Choose who removes a theme."
+                "Tied scores. Choose who $themeTurn."
             } else {
-                f.themes.forEach { action(themeLabel(it), HostRemoveTheme(step, it)) }
-                "Remove a theme for ${findPlayer(player)!!.name}"
+                val selecting = settings.playAllThemes
+                f.themes.forEach {
+                    action(themeLabel(it), if (selecting) HostSelectFinalTheme(step, it) else HostRemoveTheme(step, it))
+                }
+                "${if (selecting) "Select" else "Remove"} a theme for ${findPlayer(player)!!.name}"
             }
         }
         GamePhase.FinalBetting -> {
             action("Close betting", CloseBetting(step))
-            "Stakes · $ready"
+            "Stakes · ${readiness()}"
         }
         GamePhase.RevealingFinalQuestion -> "Get ready"
         GamePhase.FinalAnswering -> {
             action("Close answers", CloseAnswers(step))
-            "Answers · $ready"
+            "Answers · ${readiness()}"
         }
         GamePhase.FinalReview -> {
             val player = "${findPlayer(f.reviewing)!!.name} · ${f.cursor + 1} / ${f.roster.size}"
@@ -117,7 +122,10 @@ internal fun GameState.finalControls(playback: PlaybackView): HostControls.Final
         action(if (isTimerPaused) "Resume" else "Pause", PauseFinal(step, !isTimerPaused))
     }
     if (f.phase != GamePhase.FinalReview && f.phase != GamePhase.ShowingFinalAnswer) {
-        action("Skip round", SkipFinal(step))
+        if (settings.playAllThemes && f.phase != GamePhase.FinalThemeElimination) {
+            action("Skip Question", SkipFinalQuestion(step))
+        }
+        action("Skip Final", SkipFinal(step))
     }
     return HostControls.Final(
         prompt, actions, judgment,

@@ -58,6 +58,7 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; p
 #bid-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: .5rem; }
 #bid-controls button { padding-inline: .25rem; }
 #pass { background: #334b70; color: white; }
+#final-info { margin: 0; padding: .75rem 1rem 0; color: #adc5e9; text-align: center; font-weight: 600; }
 #final h2 { color: #ffdc72; text-align: center; margin: .5rem 0 1rem; }
 #final p { color: #adc5e9; line-height: 1.4; }
 #final-themes { display: grid; gap: .65rem; }

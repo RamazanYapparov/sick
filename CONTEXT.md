@@ -43,7 +43,7 @@ The player who picks the next question on the board. At the start of each regula
 _Avoid_: Active player, board controller
 
 **Answer Option**:
-One labelled choice on a question with SIQ `answerType="select"`. An option's position identifies it even when text repeats. A player submits one option. Several options can each be correct. The engine scores the choice automatically at the effective x1 award using the Pack key. In a single-player attempt only the Answering Player may submit. If another Buzz Window is possible, a wrong choice appears on the Shared Display for two seconds before it opens. In private group collection each player's choice stays private until review; race verdicts stay private until collection closes.
+One labelled choice on a question with SIQ `answerType="select"`. An option's position identifies it even when text repeats. A player submits one option. Several options can each be correct. The engine scores the choice automatically at the effective x1 award using the Pack key. In a single-player attempt only the Answering Player may submit. If another Buzz Window is possible, a wrong choice appears on the Shared Display before it opens (two seconds by default). In private group collection each player's choice stays private until review; race verdicts stay private until collection closes.
 
 **Point Answer**:
 A spot on the first question image (SIQ `answerType="point"`). The Answering Player marks it on their phone or answers aloud. Submitting stops a single-player attempt's timer. In private group collection each participant submits independently, and only the current player’s point appears during review. The host judges every submitted point and sees a suggested verdict when the Pack supplies a positive radius (`answerDeviation`). The Shared Display marks the target only with the correct answer.
@@ -72,7 +72,7 @@ A regular board question answered privately by the frozen roster at the board pr
 A regular board question with private stakes followed by ordinary For all collection and review. It consumes one cell and retains the Chooser, without Theme Elimination.
 
 **Group Review**:
-Review of private answers to a regular board question. Players appear in ascending score order frozen when collection closes, with roster order breaking ties. A name precedes the answer by one second; judgment reveals the base amount and signed score change. A race reviews only the submissions that count.
+Review of private answers to a regular board question. Players appear in ascending score order frozen when collection closes, with roster order breaking ties. A name precedes the answer by one second by default; judgment reveals the base amount and signed score change. A race reviews only the submissions that count.
 
 ### Auctions
 
@@ -88,10 +88,13 @@ A voluntary Bid of the player's entire score frozen when bidding opened. Only a 
 ### Finals
 
 **Final Round**:
-A round with one shared question, private stakes and written answers, Answer Options or Point Answers. All players registered at entry take part. There is no Chooser or Buzz Window.
+A round with one shared question or one per theme, private stakes and written answers, Answer Options or Point Answers. Participation is fixed before each question: all players by default, or only positive scorers. There is no board Chooser or Buzz Window.
 
 **Theme Elimination**:
 Players take turns removing themes until one remains. Score groups freeze at round entry. The host resolves ties and may remove a theme on the current player's behalf.
+
+**Final Theme Selection**:
+When playing all themes, players choose the next theme directly instead of eliminating themes. Played and skipped themes leave the pool. Eligible players take turns from lowest score up, with score groups frozen for one cycle. The host breaks ties and may choose for the current player.
 
 **Stake**:
 The private base value of a Final Round or Stakes for all answer before any Score Multiplier. The limit freezes when betting opens. All in fills the maximum. A stake becomes final on confirmation or automatic assignment.
@@ -100,7 +103,7 @@ The private base value of a Final Round or Stakes for all answer before any Scor
 The latest private text received by the engine for a player's final or regular group answer. A draft is editable until submission or the end of collection. Only a locked answer marks the player ready. Unsubmitted Answer Options and Point Answers stay on the phone and never count as Drafts. A race requires explicit Submit; a Draft alone does not enter it.
 
 **Final Review**:
-Players appear in ascending score order frozen at review entry. Each answer appears automatically one second after the player's name. Judgment reveals the stake and applies the score change once. A missing answer settles as wrong on reveal.
+Players appear in ascending score order frozen at review entry. Each answer appears automatically after the player's introduction (one second by default). Judgment reveals the stake and applies the score change once. A missing answer settles as wrong on reveal.
 
 ### Judging
 

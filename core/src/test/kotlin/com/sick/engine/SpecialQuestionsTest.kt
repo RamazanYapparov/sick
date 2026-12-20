@@ -28,7 +28,10 @@ class SpecialQuestionsTest {
         ok(AdvanceReview(g.step))
     }
 
-    private fun room(type: Question.Type, vararg scores: Int, answer: Answer = spoken, extra: Boolean = true, final: Boolean = false, secondType: Question.Type? = null): GameEngine {
+    private fun room(
+        type: Question.Type, vararg scores: Int, answer: Answer = spoken, extra: Boolean = true,
+        final: Boolean = false, secondType: Question.Type? = null, settings: GameSettings? = null,
+    ): GameEngine {
         val base = minimalPackage(questionsPerTheme = if (extra) 2 else 1)
         val round = base.rounds.single()
         val original = round.themes.single().questions
@@ -40,9 +43,120 @@ class SpecialQuestionsTest {
         val rounds = if (final) listOf(regular, round.copy(type = RoundType.Final)) else listOf(regular)
         return GameEngine(base.copy(rounds = rounds), chooseTheme = { it.last() }).apply {
             scores.forEachIndexed { i, score -> ok(PlayerJoined("P$i")); ok(AdjustPlayerScore(state.players.last().id, score)) }
+            if (settings != null) ok(ConfigureGame(settings))
             ok(StartGame)
             ok(SelectActivePlayer(state.players.first().id))
             ok(QuestionSelected(special.id))
+        }
+    }
+
+    @Test fun `secret recipient price announcement and solo attempt each use their own clock`() {
+        val settings = GameSettings(mapOf(
+            GameTimerSetting.SECRET_RECIPIENT to 2, GameTimerSetting.SECRET_PRICE to 1,
+            GameTimerSetting.ANNOUNCEMENT to 4, GameTimerSetting.SOLO_ANSWER to 5,
+        ))
+        with(room(Question.Type.Secret(null, true, null), 0, 0, 0, settings = settings)) {
+            assertEquals(2, s.seconds)
+            repeat(2) { ok(SecretTick(s.step, s.seconds)) }
+            assertEquals(state.players.last().id, s.recipientId)
+            assertEquals(1, state.timerRemaining)
+            ok(SecretTick(s.step, 1))
+            assertEquals(s.minimum, d.correctAward)
+            assertEquals(4, d.seconds)
+            repeat(4) { ok(DirectTick(d.step, d.seconds)) }
+            assertEquals(GamePhase.DirectAnswering, phase)
+            assertEquals(5, state.answerTimerRemaining)
+            assertEquals(s.recipientId, state.answeringPlayerId)
+        }
+    }
+
+    @Test fun `zero announcement takes no risk and automatic secret straight to the media hold`() {
+        val settings = GameSettings(mapOf(GameTimerSetting.ANNOUNCEMENT to 0, GameTimerSetting.SOLO_ANSWER to 2))
+        val fixed = Question.Type.Secret(null, true, Question.Type.Secret.PricingRule(100, 100, 0))
+        for (type in listOf(Question.Type.NoRisk, fixed)) with(room(type, 0, settings = settings)) {
+            assertEquals(GamePhase.DirectAnswering, phase)
+            assertEquals(2, state.answerTimerRemaining)
+            val id = checkNotNull(state.answerAttempt).id
+            no(AnswerTimerTick(id))
+            ok(DirectQuestionRevealed(d.step))
+            ok(AnswerTimerTick(id))
+            assertEquals(1, state.answerTimerRemaining)
+            ok(AnswerTimerExpired(id))
+            assertEquals(if (type == fixed) -100 else 0, state.players.single().score)
+        }
+    }
+
+    @Test fun `group clocks advance independently and final theme controls cannot act on the group step`() {
+        val settings = GameSettings(mapOf(
+            GameTimerSetting.GROUP_STAKE to 1, GameTimerSetting.ANNOUNCEMENT to 2,
+            GameTimerSetting.GROUP_ANSWER to 3, GameTimerSetting.INTRODUCTION to 4,
+        ), playAllThemes = true)
+        with(room(Question.Type.StakeAll, 50, settings = settings)) {
+            val id = state.players.single().id
+            no(SelectFinalTheme(g.step, id, 0))
+            no(HostSelectFinalTheme(g.step, 0))
+            no(SkipFinalQuestion(g.step))
+            ok(FinalTick(g.step, 1))
+            assertEquals(1, g.stakes[id])
+            assertEquals(GamePhase.RevealingGroupQuestion, phase)
+            assertEquals(2, g.seconds)
+            groupTick()
+            assertEquals(GamePhase.GroupAnswering, phase)
+            assertEquals(3, g.seconds)
+            ok(WriteFinalAnswer(g.step, id, 1, "draft", false))
+            groupTick()
+            assertEquals(ReviewStage.Name, g.stage)
+            assertEquals(4, g.seconds)
+            groupTick()
+            assertEquals(ReviewStage.Answer, g.stage)
+            ok(JudgeFinalAnswer(g.step, true))
+            assertEquals(51, state.players.single().score)
+        }
+    }
+
+    @Test fun `zero group delays settle only the current option or missing answer without a tick`() {
+        val settings = GameSettings(mapOf(
+            GameTimerSetting.ANNOUNCEMENT to 0, GameTimerSetting.INTRODUCTION to 0, GameTimerSetting.GROUP_ANSWER to 8,
+        ))
+        with(room(Question.Type.StakeAll, 100, 200, answer = options, settings = settings)) {
+            val first = state.players.first().id
+            ok(ConfirmStake(g.step, first, 50))
+            ok(CloseBetting(g.step))
+            assertEquals(GamePhase.GroupAnswering, phase)
+            assertEquals(8, g.seconds)
+            ok(SubmitFinalOption(g.step, first, 1, checkNotNull(state.currentQuestion).id, 1))
+            val close = CloseAnswers(g.step)
+            ok(close)
+            no(close)
+            assertEquals(ReviewStage.Outcome, g.stage)
+            assertEquals(listOf(150, 200), state.players.map { it.score })
+            val advance = AdvanceReview(g.step)
+            ok(advance)
+            no(advance)
+            assertEquals(ReviewStage.Outcome, g.stage)
+            assertEquals(listOf(150, 199), state.players.map { it.score })
+            ok(AdvanceReview(g.step))
+            assertEquals(GamePhase.ShowingGroupAnswer, phase)
+        }
+    }
+
+    @Test fun `instant introductions still require judgment for drafts and preserve race verdicts`() {
+        val settings = GameSettings(mapOf(GameTimerSetting.ANNOUNCEMENT to 0, GameTimerSetting.INTRODUCTION to 0))
+        with(room(Question.Type.ForAll(), 0, settings = settings)) {
+            ok(WriteFinalAnswer(g.step, state.players.single().id, 1, "yes", true))
+            assertEquals(ReviewStage.Answer, g.stage)
+            ok(JudgeFinalAnswer(g.step, true))
+            assertEquals(300, state.players.single().score)
+        }
+        with(room(Question.Type.ForAll(true), 0, 0, settings = settings)) {
+            val winner = state.players.last().id
+            ok(WriteFinalAnswer(g.step, winner, 1, "yes", true))
+            val verdict = JudgeFinalAnswer(g.step, true, ScoreMultiplier.DOUBLE)
+            ok(verdict)
+            no(verdict)
+            assertEquals(ReviewStage.Outcome, g.stage)
+            assertEquals(600, state.players.last().score)
+            assertEquals(winner, state.activePlayerId)
         }
     }
 

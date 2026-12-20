@@ -288,8 +288,8 @@
       if (!el('final').hidden) resetCollection();
       return;
     }
-    // A conflated snapshot can jump directly between regular collections in one round.
-    const key = view.groupQuestion ? 'group/' + f.questionId : 'final/' + f.roundIndex;
+    // Conflated snapshots may skip every phase between two questions in the same round.
+    const key = view.groupQuestion ? 'group/' + f.questionId : 'final/' + f.roundIndex + '/' + f.questionNumber;
     if (collectionKey !== key) resetCollection();
     collectionKey = key;
     if (editStep !== f.step) {
@@ -305,6 +305,7 @@
       'Only an explicit Submit enters the race. Saved drafts do not enter. Blank answers cannot be submitted.' :
       'When time runs out or the host closes answers, your last saved draft is submitted automatically. A blank draft counts as no answer.';
     const themes = el('final-themes');
+    const themeAction = view.actions.selectFinalTheme ? 'selectFinalTheme' : 'removeTheme';
     if (themeStep !== f.step) {
       themeStep = f.step;
       themes.replaceChildren();
@@ -313,13 +314,13 @@
         button.type = 'button';
         button.textContent = (theme.id + 1) + '. ' + theme.name;
         button.addEventListener('click', () => {
-          if (allowed('removeTheme') && f.step === collection().step)
-            sendCommand('removeTheme', { step: f.step, themeId: theme.id });
+          if (allowed(themeAction) && f.step === collection().step)
+            sendCommand(themeAction, { step: f.step, themeId: theme.id });
         });
         themes.append(button);
       }
     }
-    for (const button of themes.querySelectorAll('button')) button.disabled = !allowed('removeTheme');
+    for (const button of themes.querySelectorAll('button')) button.disabled = !allowed(themeAction);
 
     const betting = f.limit != null && !f.confirmed;
     el('betting').hidden = !betting;
@@ -497,6 +498,13 @@
     renderSecret();
     renderDirect();
     renderGroup();
+    const observing = view?.player.role === 'observer';
+    const final = view?.finalRound;
+    const info = el('final-info');
+    const label = !online ? '' : observing ? view.status :
+      final?.totalQuestions > 1 ? `Final · Question ${final.questionNumber} of ${final.totalQuestions}` : '';
+    info.hidden = !label;
+    if (info.textContent !== label) info.textContent = label;
     renderCollection();
     renderChoice();
     renderPoint(online && view.point, !!collection(), view?.paused, hasPending('submit'), view?.actions.submit);
@@ -543,7 +551,8 @@
     }
     // Snapshot eligibility is advisory. A fresh Buzz Window must accept a Buzz
     // even before its enabling snapshot arrives at this phone.
-    const special = !!view?.auction || !!view?.directQuestion || !!view?.secretQuestion || !!view?.groupQuestion;
+    const special = !!view?.auction || !!view?.directQuestion || !!view?.secretQuestion || !!view?.groupQuestion ||
+      !!final || observing;
     el('buzz').disabled = !online || special || hasPending('buzz');
     el('skip').disabled = !online || special || hasPending('skip');
   }

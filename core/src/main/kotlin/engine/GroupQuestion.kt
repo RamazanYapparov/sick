@@ -12,20 +12,37 @@ import java.util.UUID
 
 internal fun GameState.startGroup(kind: GroupKind): GameState {
     val roster = players.map { it.id }
-    val g = GroupQuestionState(kind, roster, checkNotNull(activePlayerId))
-    if (kind != GroupKind.StakeAll) return copy(groupQuestion = g.copy(stakes = roster.associateWith { checkNotNull(currentQuestion).price }))
-    val limits = PrivateCollection.limits(players, roster)
-    val betting = g.copy(limits = limits, stakes = limits.filterValues { it == 1 })
-    return if (betting.stakes.size == roster.size) revealGroup(betting)
-        else moveGroup(betting, GamePhase.GroupBetting, 30)
+    val limits = if (kind == GroupKind.StakeAll) PrivateCollection.limits(players, roster) else emptyMap()
+    val stakes = if (kind == GroupKind.StakeAll) limits.filterValues { it == 1 } else {
+        val price = checkNotNull(currentQuestion).price
+        roster.associateWith { price }
+    }
+    val phase = if (stakes.size < roster.size) GamePhase.GroupBetting else groupRevealPhase()
+    return copy(
+        groupQuestion = GroupQuestionState(
+            kind, roster, checkNotNull(activePlayerId), phase, groupSeconds(phase), limits = limits, stakes = stakes,
+        ),
+        timerRemaining = 0, answerTimerRemaining = 0,
+    )
 }
 
-private fun GameState.moveGroup(g: GroupQuestionState, phase: GamePhase.Group, seconds: Int = 0) =
+private fun GameState.groupRevealPhase() = if (settings[GameTimerSetting.ANNOUNCEMENT] == 0)
+    GamePhase.GroupAnswering else GamePhase.RevealingGroupQuestion
+
+private fun GameState.groupSeconds(phase: GamePhase.Group) = when (phase) {
+    GamePhase.GroupBetting -> settings[GameTimerSetting.GROUP_STAKE]
+    GamePhase.RevealingGroupQuestion -> settings[GameTimerSetting.ANNOUNCEMENT]
+    GamePhase.GroupAnswering -> settings[GameTimerSetting.GROUP_ANSWER]
+    GamePhase.GroupReview, GamePhase.ShowingGroupAnswer -> 0
+}
+
+private fun GameState.moveGroup(g: GroupQuestionState, phase: GamePhase.Group, seconds: Int = groupSeconds(phase)) =
     copy(groupQuestion = g.copy(phase = phase, step = UUID.randomUUID(), seconds = seconds))
 
-private fun GameState.revealGroup(g: GroupQuestionState) = moveGroup(
-    g.copy(stakes = PrivateCollection.commitments(g.roster, g.stakes)), GamePhase.RevealingGroupQuestion, 3,
-)
+private fun GameState.revealGroup(g: GroupQuestionState): GameState {
+    val ready = if (g.stakes.size == g.roster.size) g else g.copy(stakes = PrivateCollection.commitments(g.roster, g.stakes))
+    return moveGroup(ready, groupRevealPhase())
+}
 
 private fun GameState.closeGroup(g: GroupQuestionState): GameState {
     val race = g.kind == GroupKind.FirstCorrect
@@ -37,9 +54,24 @@ private fun GameState.closeGroup(g: GroupQuestionState): GameState {
     return if (order.isEmpty()) state.showGroupAnswer(closed) else state.introduceGroup(closed, 0)
 }
 
-private fun GameState.introduceGroup(g: GroupQuestionState, cursor: Int) = moveGroup(
-    g.copy(cursor = cursor, stage = ReviewStage.Name, scoreChange = null), GamePhase.GroupReview, 1,
-)
+private fun GameState.introduceGroup(g: GroupQuestionState, cursor: Int): GameState {
+    val next = g.copy(cursor = cursor, stage = ReviewStage.Name, scoreChange = null)
+    val seconds = settings[GameTimerSetting.INTRODUCTION]
+    return if (seconds == 0) revealGroupAnswer(next) else moveGroup(next, GamePhase.GroupReview, seconds)
+}
+
+private fun GameState.revealGroupAnswer(g: GroupQuestionState): GameState {
+    val id = checkNotNull(g.reviewing)
+    val answer = g.answers.getValue(id)
+    val key = currentQuestion?.answer
+    val verdict = g.verdicts[id] ?: when {
+        answer.missing -> GroupVerdict(false)
+        key is Answer.Select -> GroupVerdict(key.options[checkNotNull(answer.optionId)].correct)
+        else -> null
+    }
+    return if (verdict == null) moveGroup(g.copy(stage = ReviewStage.Answer), GamePhase.GroupReview)
+        else settleGroup(g, verdict)
+}
 
 private fun GameState.showGroupAnswer(g: GroupQuestionState) = moveGroup(
     g.copy(answers = emptyMap(), stakes = emptyMap(), verdicts = emptyMap(), scoreChange = null), GamePhase.ShowingGroupAnswer,
@@ -133,23 +165,13 @@ internal fun GameState.applyGroup(event: FinalEvent, phase: GamePhase): Either<G
             if (g.seconds > 1) copy(groupQuestion = g.copy(seconds = g.seconds - 1))
             else when (g.phase) {
                 GamePhase.GroupBetting -> revealGroup(g)
-                GamePhase.RevealingGroupQuestion -> moveGroup(g, GamePhase.GroupAnswering, 45)
+                GamePhase.RevealingGroupQuestion -> moveGroup(g, GamePhase.GroupAnswering)
                 GamePhase.GroupAnswering -> closeGroup(g)
-                GamePhase.GroupReview -> {
-                    val id = checkNotNull(g.reviewing)
-                    val answer = g.answers.getValue(id)
-                    val key = currentQuestion?.answer
-                    val verdict = g.verdicts[id] ?: when {
-                        answer.missing -> GroupVerdict(false)
-                        key is Answer.Select -> GroupVerdict(key.options[checkNotNull(answer.optionId)].correct)
-                        else -> null
-                    }
-                    if (verdict == null) moveGroup(g.copy(stage = ReviewStage.Answer), GamePhase.GroupReview)
-                    else settleGroup(g, verdict)
-                }
+                GamePhase.GroupReview -> revealGroupAnswer(g)
                 GamePhase.ShowingGroupAnswer -> error("Untimed group phase")
             }
         }
-        else -> { ensure(false) { invalid() }; this@applyGroup }
+        is PickRemover, is HostRemoveTheme, is RemoveTheme, is SelectFinalTheme, is HostSelectFinalTheme,
+        is SkipFinalQuestion -> raise(invalid())
     }
 }

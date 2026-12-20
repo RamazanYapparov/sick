@@ -33,6 +33,7 @@ import com.sick.event.TimerTick
 import com.sick.model.Answer
 import com.sick.model.Content
 import com.sick.model.GameState
+import com.sick.model.GameTimerSetting.*
 import com.sick.state.GamePhase
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
@@ -90,10 +91,6 @@ class QuestionPlayback(
     private companion object {
         // Native callbacks can outlive a reset. Never reuse a slot across playback instances.
         val generations = java.util.concurrent.atomic.AtomicInteger()
-        const val TIMER_OFFSET_SECONDS = 3
-        const val REVEAL_DELAY_MS = 3_000L
-        const val ANSWER_DELAY_SECONDS = 4
-        const val REJECTED_OPTION_MS = 2_000L
     }
 
     private data class Track(val index: Int, val ended: Boolean)
@@ -181,12 +178,13 @@ class QuestionPlayback(
                 clearMedia()
                 when (phase) {
                     GamePhase.DirectAnswering -> {
+                        feedback = null
                         startQueue(state.currentQuestion?.contents.orEmpty())
                         mediaHold = queueSize > 0
                     }
                     GamePhase.ShowingDirectResult -> {
                         startQueue((state.currentQuestion?.answer as? Answer.Simple)?.contents.orEmpty())
-                        answerDelayRemaining = if (queueSize == 0) ANSWER_DELAY_SECONDS else 0
+                        answerDelayRemaining = if (queueSize == 0) state.settings[SHOW_ANSWER] else 0
                     }
                     else -> feedback = null
                 }
@@ -209,7 +207,8 @@ class QuestionPlayback(
         }
         if (phase is GamePhase.Final || phase is GamePhase.Group) {
             feedback = null
-            if (phase != transition.previousPhase) {
+            if (phase != transition.previousPhase ||
+                state.finalRound?.questionNumber != transition.previousState.finalRound?.questionNumber) {
                 stopTimers()
                 delayJob?.cancel()
                 clearMedia()
@@ -326,21 +325,22 @@ class QuestionPlayback(
                 feedback = null
                 stopTimers()
                 clearMedia()
-                after(REVEAL_DELAY_MS, QuestionRevealed)
+                after(state.settings[ANNOUNCEMENT] * 1000L, QuestionRevealed)
             }
             GamePhase.ShowingQuestion -> {
                 answerTimer?.stop()
                 if (previousPhase == GamePhase.RevealingQuestion) {
                     startQueue(state.currentQuestion?.contents.orEmpty())
                     mediaHold = queueSize > 0
-                    startQuestionTimerIfDue(offsetSeconds = TIMER_OFFSET_SECONDS)
+                    startQuestionTimerIfDue(offsetSeconds = state.settings[QUESTION_OFFSET])
                 } else {
                     startQuestionTimerIfDue(offsetSeconds = 0)
                 }
             }
             GamePhase.PlayerAnswering -> {
                 stopTimers()
-                if (previousPhase == GamePhase.Auction) {
+                if (state.auction != null) {
+                    feedback = null
                     startQueue(state.currentQuestion?.contents.orEmpty())
                     mediaHold = queueSize > 0
                 }
@@ -348,14 +348,14 @@ class QuestionPlayback(
             }
             GamePhase.ShowingRejectedOption -> {
                 stopTimers()
-                after(REJECTED_OPTION_MS, RejectedOptionShown(checkNotNull(state.answerAttempt).id))
+                after(state.settings[WRONG_OPTION] * 1000L, RejectedOptionShown(checkNotNull(state.answerAttempt).id))
             }
             GamePhase.ShowingAnswer -> {
                 stopTimers()
                 mediaHold = false
                 startQueue((state.currentQuestion?.answer as? Answer.Simple)?.contents.orEmpty())
                 if (queueSize == 0) {
-                    answerDelayRemaining = ANSWER_DELAY_SECONDS
+                    answerDelayRemaining = state.settings[SHOW_ANSWER]
                     resumeAnswerDelay()
                 }
             }

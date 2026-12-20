@@ -53,7 +53,7 @@ A snapshot is `{"type":"state","view":{...}}`, containing:
 | `revision` | Engine revision, incremented after each accepted event |
 | `phase` | Domain phase name, such as `ChoosingQuestion` or `PlayerAnswering` |
 | `round`, `chooser` | Current round and Chooser names, nullable |
-| `player` | `id`, `name`, `score`, and `role` (`player`, `chooser`, `answering`) |
+| `player` | `id`, `name`, `score`, and `role` (`player`, `chooser`, `answering`, `observer`) |
 | `status`, `paused` | Audience status text and pause flag |
 | `actions` | Advisory booleans: `buzz`, `skip`, `select`, `bid`, `pass` and the answer and final actions below |
 | `board` | Chooser only during ChoosingQuestion; otherwise null |
@@ -148,7 +148,7 @@ HTTP Buzz and Skip are rejected by the engine too.
 (name), `award` (effective correct award), `loss`, `remaining`, `stage`
 (`Announcement`, `Answer`, `Result`) and nullable signed `delta`.
 Non-auction direct phases are `RevealingDirectQuestion`, `DirectAnswering`
-and `ShowingDirectResult`. The three-second announcement exposes no question,
+and `ShowingDirectResult`. The optional announcement exposes no question,
 options or image grant. Only the answering phone receives regular `attemptId`
 submission controls once answering opens. No risk awards twice the board price
 at x1 and loses zero; a wrong answer still records one miss. Secret plays for
@@ -244,11 +244,11 @@ is final. The existing `select` command always picks a board question.
   on pause and resume to reject stale callbacks and submissions. Keep local
   input for the same connected direct question and use its fresh attempt
   when submitting. On rejection with eligible players remaining,
-  `ShowingRejectedOption` blocks Buzz for two seconds. Each new Answering
+  `ShowingRejectedOption` blocks Buzz for the configured delay (default two seconds). Each new Answering
   Player gets a new attempt.
 - In a final, `attemptId` is null. Use the latest `finalRound.step` and
   `finalRound.version + 1`. The step changes across pause and resume.
-  Keep local input for the same round index and question through that change.
+  Keep local input for the same round index and question number through that change.
   `finalRound.draft` is null and text commands are rejected.
 - Check `actions.submit` and disable input while paused, pending or offline.
   Keep edits local. Only the first valid submission locks the player's answer.
@@ -303,20 +303,28 @@ Use the same identified socket, request IDs, result cache and revision rules.
 Example commands from different steps follow.
 
 ```json
+{"type":"selectFinalTheme","requestId":3,"step":"09bf8e76-0502-42a2-b070-965170aab59d","themeId":1}
 {"type":"removeTheme","requestId":4,"step":"d25a563f-b0f0-40cc-88ea-52fc5b509e32","themeId":2}
 {"type":"confirmStake","requestId":5,"step":"1e2182f1-7dc0-45c5-b3f5-2b6934a97ed5","amount":120}
 {"type":"draft","requestId":6,"step":"cc93c7ac-554d-43c3-807a-278ce9ec5651","version":1,"text":"Paris"}
 {"type":"submit","requestId":7,"step":"cc93c7ac-554d-43c3-807a-278ce9ec5651","version":2,"text":"Paris, France"}
 ```
 
-The view adds nullable `finalRound` and four `actions` flags named after these
-commands. `roundIndex` is zero-based. Discard unsent input if that index
-changes, including when snapshots were conflated. Use the current snapshot's opaque `step` UUID. It changes on each
+The view adds nullable `finalRound` and five `actions` flags named after these
+commands. Excluded players receive role `observer`, no actions, and null
+`finalRound`, `choice` and `point`. Participation can change between questions.
+For participants, `roundIndex` is zero-based, `questionNumber` is one-based
+and `totalQuestions` is 1 in a classic final. Discard unsent input when either
+the round index or question number changes, including when snapshots were
+conflated. Use the current snapshot's opaque `step` UUID. It changes on each
 turn, review step, phase, pause and resume. Commands from an obsolete step
 are rejected. No player action is available while paused.
 
-- Only the current remover gets `themes`, a list of `{id,name}` with stable
-  zero-based indices into the loaded round. Names may repeat.
+- Only the player whose turn it is gets `themes`, a list of remaining
+  `{id,name}` pairs with stable zero-based indices into the loaded round.
+  Names may repeat. In `FinalThemeElimination`, use `actions.removeTheme`
+  to eliminate a theme or `actions.selectFinalTheme` to play it directly.
+  The two commands are mutually exclusive. The last theme needs no action.
 - `limit` is the player's maximum during betting. `confirmed` indicates a fixed
   stake. All in edits the phone field locally. Only `confirmStake` sends an
   integer amount between 1 and the limit. Unconfirmed stakes default to 1.

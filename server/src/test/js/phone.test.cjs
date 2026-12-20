@@ -518,7 +518,7 @@ test('a passed player sees public auction state through the direct answer withou
 function finalView(revision, fields = {}, phase = 'FinalAnswering') {
   return snapshot({ revision, phase, board: null, chooser: null, status: phase,
     actions: { draft: true, submit: true, confirmStake: true, removeTheme: true },
-    finalRound: { step: 'step', themes: [], draft: '', version: 0, ...fields } });
+    finalRound: { roundIndex: 0, questionNumber: 1, totalQuestions: 1, step: 'step', themes: [], draft: '', version: 0, ...fields } });
 }
 
 test('final theme IDs survive duplicate names and All in needs confirmation', async () => {
@@ -540,6 +540,75 @@ test('final theme IDs survive duplicate names and All in needs confirmation', as
   assert.equal(ws.sent.length, 2);
   p.el('confirm-stake').click();
   assert.deepEqual(ws.sent[2], { type: 'confirmStake', step: 'bet', requestId: 2, amount: 12 });
+});
+
+test('one tap selects a remaining final theme and the old turn stays disabled before the snapshot', async () => {
+  const themes = [0, 3].map(id => ({ id, name: '<same>' }));
+  const turn = (revision, step, paused = false) => ({
+    ...finalView(revision, { step, questionNumber: 3, totalQuestions: 4, draft: null, themes }, 'FinalThemeElimination'),
+    paused, actions: { selectFinalTheme: !paused, removeTheme: false }
+  });
+  const p = await phone(), ws = p.ready(undefined, turn(5, 'old'));
+  const list = p.el('final-themes'), old = list.children[0];
+  assert.equal(p.el('final-info').textContent, 'Final · Question 3 of 4');
+  assert.deepEqual(list.children.map(button => button.textContent), ['1. <same>', '4. <same>']);
+  ws.receive({ type: 'state', view: turn(6, 'pause', true) });
+  assert.ok(list.children.every(button => button.disabled));
+  ws.receive({ type: 'state', view: turn(7, 'resume') });
+  old.click();
+  list.children[1].click();
+  list.children[0].click();
+  assert.deepEqual(ws.sent.slice(1), [{ type: 'selectFinalTheme', step: 'resume', requestId: 1, themeId: 3 }]);
+  ws.receive({ type: 'result', requestId: 1, outcome: 'accepted', revision: 8 });
+  assert.ok(list.children.every(button => button.disabled));
+  ws.receive({ type: 'state', view: finalView(8, { step: 'bet', draft: null, limit: 40,
+    questionNumber: 3, totalQuestions: 4 }, 'FinalBetting') });
+  assert.equal(list.children.length, 0);
+  assert.equal(p.el('betting').hidden, false);
+});
+
+test('conflated questions within one final clear unsent stakes and drafts but pause retains them', async () => {
+  const betting = (revision, questionNumber, step) => finalView(revision,
+    { step, questionNumber, totalQuestions: 3, draft: null, limit: 25 }, 'FinalBetting');
+  const p = await phone(), ws = p.ready(undefined, betting(5, 1, 'bet1'));
+  p.el('all-in').click();
+  ws.receive({ type: 'state', view: { ...betting(6, 1, 'paused'), paused: true } });
+  ws.receive({ type: 'state', view: betting(7, 1, 'resumed') });
+  assert.equal(p.el('stake').value, '25');
+  ws.receive({ type: 'state', view: betting(15, 2, 'bet2') });
+  assert.equal(p.el('stake').value, '');
+  assert.ok(p.el('confirm-stake').disabled);
+  ws.receive({ type: 'state', view: finalView(16, { step: 'answer2', questionNumber: 2, totalQuestions: 3 }) });
+  const editor = p.el('final-text');
+  editor.value = 'not for the next theme';
+  editor.events.input();
+  ws.receive({ type: 'state', view: finalView(24, { step: 'answer3', questionNumber: 3, totalQuestions: 3 }) });
+  assert.equal(editor.value, '');
+  p.advance(300);
+  assert.equal(ws.sent.length, 1);
+  editor.value = 'last';
+  editor.events.input();
+  p.el('submit-answer').click();
+  assert.deepEqual(ws.sent[1], { type: 'submit', requestId: 1, step: 'answer3', version: 1, text: 'last' });
+});
+
+test('a finalist who becomes an observer sees the status instead of private controls', async () => {
+  const p = await phone(), ws = p.ready(undefined, finalView(5, { totalQuestions: 2 }));
+  const editor = p.el('final-text');
+  editor.value = 'local';
+  editor.events.input();
+  const status = "You're observing the final";
+  ws.receive({ type: 'state', view: snapshot({ revision: 12, phase: 'FinalAnswering', status,
+    player: { name: 'Alice', score: 0, role: 'observer' }, actions: {}, finalRound: null, board: null }) });
+  assert.equal(p.el('final-info').textContent, status);
+  assert.equal(p.el('final-info').hidden, false);
+  assert.ok(p.el('final').hidden && p.el('choice').hidden && p.el('point').hidden && p.el('question-controls').hidden);
+  assert.equal(editor.value, '');
+  p.el('submit-answer').click();
+  p.advance(300);
+  assert.equal(ws.sent.length, 1);
+  ws.receive({ type: 'state', view: snapshot({ revision: 18, phase: 'GameOver', board: null }) });
+  assert.ok(p.el('final-info').hidden);
 });
 
 test('typing survives ticks and a pending draft cannot replace the submitted text', async () => {

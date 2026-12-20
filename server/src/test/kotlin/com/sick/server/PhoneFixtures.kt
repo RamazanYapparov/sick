@@ -10,14 +10,18 @@ internal fun phoneEngine(
     answer: Answer = Answer.Simple(right = listOf("SECRET ANSWER"), wrong = emptyList()),
     type: RoundType = RoundType.Simple,
     questionType: Question.Type = Question.Type.Simple,
+    themeCount: Int = 1,
 ): GameEngine {
     val questions = phoneQuestionIds.map { id -> Question(
         id = id, price = 100, type = questionType,
         contents = listOf(Content.Text("SECRET QUESTION")),
         answer = answer,
     ) }
+    val name = "Theme <img src=x>"
+    val themes = if (themeCount == 1) listOf(Theme(name, questions))
+        else List(themeCount) { Theme(name, listOf(questions[it])) }
     return GameEngine(Package(name = "SECRET PACK", logo = "SECRET PATH", tags = emptyList(), author = "", rounds = listOf(
-        Round("Round 1", type, listOf(Theme("Theme <img src=x>", questions))),
+        Round("Round 1", type, themes),
     ))).also {
         it.process(PlayerJoined("Alice"))
         it.process(PlayerJoined("Bob"))

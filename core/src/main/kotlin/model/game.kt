@@ -19,9 +19,8 @@ data class GameState(
     val currentQuestion: Question<*>? = null,
     val answerAttempt: AnswerAttempt? = null,
     val playedQuestionIds: Set<UUID> = emptySet(),
-    val timerSeconds: Int = 30,
+    val settings: GameSettings = GameSettings(),
     val timerRemaining: Int = 0,
-    val answerTimerSeconds: Int = 20,
     val answerTimerRemaining: Int = 0,
     val isTimerPaused: Boolean = false,
     val failedBuzzPlayerIds: Set<UUID> = emptySet(),
@@ -31,6 +30,9 @@ data class GameState(
     /** Buzzes of the current Buzz Window in arrival order: the Answering Player's first, then Late Buzzes. */
     val buzzes: List<Buzz> = emptyList(),
 ) {
+    val timerSeconds get() = settings[GameTimerSetting.QUESTION]
+    val answerTimerSeconds get() = settings[GameTimerSetting.ANSWER]
+
     val answeringPlayerId: UUID?
         get() = answerAttempt?.takeIf {
             it.optionId == null && auction?.stage != AuctionStage.RESULT && directQuestion?.stage != DirectStage.Result

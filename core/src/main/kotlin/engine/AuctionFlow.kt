@@ -29,12 +29,7 @@ internal fun GameState.advanceAuction(event: AuctionEvent): GameState? {
         is AuctionExpired -> when (current.stage) {
             AuctionStage.TIE -> current.turn(current.tiedIds.random())
             AuctionStage.BIDDING -> current.decide(if (current.canPass) null else current.price)
-            AuctionStage.WINNER -> return startDirect(
-                DirectKind.Auction, checkNotNull(current.leaderId), checkNotNull(current.bid), checkNotNull(current.bid),
-            ).openDirect().copy(
-                auction = current.copy(stage = AuctionStage.ANSWER, turnId = UUID.randomUUID()),
-                auctionMediaHold = true,
-            )
+            AuctionStage.WINNER -> return openAuctionAnswer(current)
             AuctionStage.ANSWER, AuctionStage.RESULT -> return null
         }
     }
@@ -43,11 +38,23 @@ internal fun GameState.advanceAuction(event: AuctionEvent): GameState? {
 
 private fun GameState.withAuctionTurn(next: Auction): GameState {
     val won = next.stage == AuctionStage.WINNER
+    val seconds = settings[if (won) GameTimerSetting.AUCTION_WINNER else GameTimerSetting.AUCTION_BID]
+    if (won && seconds == 0) return openAuctionAnswer(next)
     return copy(
         auction = next,
         activePlayerId = if (won) next.leaderId else activePlayerId,
-        timerRemaining = if (won) 3 else 30,
+        timerRemaining = seconds,
         answerTimerRemaining = 0,
+    )
+}
+
+private fun GameState.openAuctionAnswer(winner: Auction): GameState {
+    val player = checkNotNull(winner.leaderId)
+    val bid = checkNotNull(winner.bid)
+    return openDirect(DirectKind.Auction, player, bid, bid).copy(
+        activePlayerId = player,
+        auction = winner.copy(stage = AuctionStage.ANSWER, turnId = UUID.randomUUID()),
+        auctionMediaHold = true,
     )
 }
 

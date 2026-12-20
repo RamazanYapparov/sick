@@ -6,37 +6,66 @@ import arrow.core.raise.ensure
 import arrow.core.raise.ensureNotNull
 import com.sick.event.*
 import com.sick.model.*
+import com.sick.model.GameTimerSetting.*
 import com.sick.service.ScoreMultiplier
 import com.sick.state.GamePhase
 import java.util.UUID
 
 /** Pure transitions evaluated under GameEngine's lock. Automatic steps publish only their end state. */
 internal class FinalRound(private val chooseTheme: (List<Int>) -> Int) {
-    fun enter(state: GameState): GameState {
-        val final = FinalRoundState(
-            roster = state.players.map { it.id },
-            themes = checkNotNull(state.currentRound).themes.indices.toList(),
-            order = ThemeEliminationOrder.freeze(state.players),
-        )
-        return state.nextTurn(final)
+    fun enter(state: GameState) = state.startQuestion(checkNotNull(state.currentRound).themes.indices.toList())
+
+    private fun GameState.startQuestion(themes: List<Int>, previous: ThemeSelectionOrder? = null): GameState {
+        val participants = if (settings.everyonePlays) players else players.filter { it.score > 0 }
+        if (participants.isEmpty()) return finish()
+        val eligible = if (settings.everyoneChooses || !settings.everyonePlays) participants
+            else participants.filter { it.score > 0 }.ifEmpty { participants }
+        val total = if (settings.playAllThemes) checkNotNull(currentRound).themes.size else 1
+        val order = if (settings.playAllThemes) {
+            previous?.advance(eligible) ?: ThemeSelectionOrder.freeze(eligible)
+        } else ThemeEliminationOrder.freeze(eligible, themes.size - 1)
+        return nextTurn(FinalRoundState(
+            roster = participants.map { it.id }, themes = themes, order = order,
+            totalQuestions = total, questionNumber = if (settings.playAllThemes) total - themes.size + 1 else 1,
+        ))
+    }
+
+    private fun GameState.playTheme(final: FinalRoundState, id: Int) = nextTurn(when (val order = final.order) {
+        is ThemeEliminationOrder -> final.copy(themes = final.themes - id, order = order.advance())
+        is ThemeSelectionOrder -> final.copy(themes = listOf(id), remainingThemes = final.themes - id)
+    })
+
+    private fun GameState.completeQuestion(final: FinalRoundState): GameState {
+        if (final.remainingThemes.isEmpty()) return finish()
+        val question = checkNotNull(currentRound).themes[final.themes.single()].questions.first()
+        return copy(
+            currentQuestion = null, isTimerPaused = false, playedQuestionIds = playedQuestionIds + question.id,
+        ).startQuestion(final.remainingThemes, final.order as ThemeSelectionOrder)
     }
 
     private fun GameState.nextTurn(final: FinalRoundState): GameState {
         if (final.themes.size > 1) {
-            return move(final, GamePhase.FinalThemeElimination, if (final.remover == null) 0 else 30)
+            return move(final, GamePhase.FinalThemeElimination, if (final.remover == null) 0 else settings[FINAL_THEME])
         }
         val limits = PrivateCollection.limits(players, final.roster)
         val betting = final.copy(limits = limits, stakes = limits.filterValues { it == 1 })
-        return if (betting.stakes.size == players.size) reveal(betting) else move(betting, GamePhase.FinalBetting, 30)
+        return if (betting.stakes.size == final.roster.size) reveal(betting)
+            else move(betting, GamePhase.FinalBetting, settings[FINAL_STAKE])
     }
 
     private fun GameState.move(final: FinalRoundState, phase: GamePhase.Final, seconds: Int = 0) =
         copy(finalRound = final.copy(phase = phase, step = UUID.randomUUID(), seconds = seconds))
 
-    private fun GameState.reveal(final: FinalRoundState) = move(
-        final.copy(stakes = PrivateCollection.commitments(final.roster, final.stakes)),
-        GamePhase.RevealingFinalQuestion, 3,
-    )
+    private fun GameState.reveal(final: FinalRoundState): GameState {
+        val committed = final.copy(stakes = PrivateCollection.commitments(final.roster, final.stakes))
+        val seconds = settings[ANNOUNCEMENT]
+        return if (seconds == 0) openAnswers(committed) else move(committed, GamePhase.RevealingFinalQuestion, seconds)
+    }
+
+    private fun GameState.openAnswers(final: FinalRoundState): GameState {
+        val question = checkNotNull(currentRound).themes[final.themes.single()].questions.first()
+        return copy(currentQuestion = question).move(final, GamePhase.FinalAnswering, settings[FINAL_ANSWER])
+    }
 
     private fun GameState.review(final: FinalRoundState) = introducePlayer(
         final.copy(
@@ -46,10 +75,21 @@ internal class FinalRound(private val chooseTheme: (List<Int>) -> Int) {
         cursor = 0,
     )
 
-    private fun GameState.introducePlayer(final: FinalRoundState, cursor: Int) = move(
-        final.copy(cursor = cursor, stage = ReviewStage.Name, scoreChange = null),
-        GamePhase.FinalReview, seconds = 1,
-    )
+    private fun GameState.introducePlayer(final: FinalRoundState, cursor: Int): GameState {
+        val next = final.copy(cursor = cursor, stage = ReviewStage.Name, scoreChange = null)
+        val seconds = settings[INTRODUCTION]
+        return if (seconds == 0) showAnswer(next) else move(next, GamePhase.FinalReview, seconds)
+    }
+
+    private fun GameState.showAnswer(final: FinalRoundState): GameState {
+        val answer = final.answers.getValue(final.reviewing)
+        val key = currentQuestion?.answer
+        return when {
+            answer.missing -> settle(final, correct = false)
+            key is Answer.Select -> settle(final, key.options[checkNotNull(answer.optionId)].correct)
+            else -> move(final.copy(stage = ReviewStage.Answer), GamePhase.FinalReview)
+        }
+    }
 
     private fun GameState.settle(
         final: FinalRoundState,
@@ -73,15 +113,18 @@ internal class FinalRound(private val chooseTheme: (List<Int>) -> Int) {
         val phase = f.phase
         fun invalid() = GameError.InvalidEvent(event, phase)
         ensure(f.step == event.step) { invalid() }
-        ensure(!state.isTimerPaused || event is PauseFinal || event is SkipFinal) { invalid() }
+        ensure(!state.isTimerPaused || event is PauseFinal || event is SkipFinal || event is SkipFinalQuestion) { invalid() }
         if (event is FinalPlayerEvent) ensure(event.playerId in f.roster) { invalid() }
         val canSkip = phase != GamePhase.FinalReview && phase != GamePhase.ShowingFinalAnswer
-        fun remove(id: Int) = state.nextTurn(f.copy(themes = f.themes - id))
 
         when (event) {
             is SkipFinal -> {
                 ensure(canSkip) { invalid() }
                 state.finish()
+            }
+            is SkipFinalQuestion -> {
+                ensure(state.settings.playAllThemes && canSkip && phase != GamePhase.FinalThemeElimination) { invalid() }
+                state.completeQuestion(f)
             }
             is PauseFinal -> {
                 ensure(event.paused != state.isTimerPaused && (f.seconds > 0 || phase == GamePhase.ShowingFinalAnswer)) { invalid() }
@@ -89,16 +132,14 @@ internal class FinalRound(private val chooseTheme: (List<Int>) -> Int) {
             }
             is PickRemover -> {
                 ensure(phase == GamePhase.FinalThemeElimination && f.remover == null && event.playerId in f.candidates) { invalid() }
-                state.nextTurn(f.copy(order = f.order.pick(f.themes.size - 1, event.playerId)))
+                state.nextTurn(f.copy(order = f.order.pick(event.playerId)))
             }
-            is HostRemoveTheme, is RemoveTheme -> {
+            is FinalThemeEvent -> {
                 ensure(phase == GamePhase.FinalThemeElimination && f.remover != null) { invalid() }
-                val id = if (event is RemoveTheme) {
-                    ensure(event.playerId == f.remover) { invalid() }
-                    event.themeId
-                } else (event as HostRemoveTheme).themeId
-                ensure(id in f.themes) { invalid() }
-                remove(id)
+                if (event is FinalPlayerEvent) ensure(event.playerId == f.remover) { invalid() }
+                val selecting = event is HostSelectFinalTheme || event is SelectFinalTheme
+                ensure(selecting == state.settings.playAllThemes && event.themeId in f.themes) { invalid() }
+                state.playTheme(f, event.themeId)
             }
             is ConfirmStake -> {
                 ensure(phase == GamePhase.FinalBetting && event.playerId !in f.stakes) { invalid() }
@@ -126,22 +167,11 @@ internal class FinalRound(private val chooseTheme: (List<Int>) -> Int) {
                 ensure(f.seconds > 0 && f.seconds == event.fromSeconds) { invalid() }
                 if (f.seconds > 1) state.copy(finalRound = f.copy(seconds = f.seconds - 1))
                 else when (phase) {
-                    GamePhase.FinalThemeElimination -> remove(chooseTheme(f.themes))
+                    GamePhase.FinalThemeElimination -> state.playTheme(f, chooseTheme(f.themes))
                     GamePhase.FinalBetting -> state.reveal(f)
-                    GamePhase.RevealingFinalQuestion -> {
-                        val question = checkNotNull(state.currentRound).themes[f.themes.single()].questions.first()
-                        state.copy(currentQuestion = question).move(f, GamePhase.FinalAnswering, 45)
-                    }
+                    GamePhase.RevealingFinalQuestion -> state.openAnswers(f)
                     GamePhase.FinalAnswering -> state.review(f)
-                    GamePhase.FinalReview -> {
-                        val answer = f.answers.getValue(f.reviewing)
-                        val key = state.currentQuestion?.answer
-                        when {
-                            answer.missing -> state.settle(f, correct = false)
-                            key is Answer.Select -> state.settle(f, key.options[checkNotNull(answer.optionId)].correct)
-                            else -> state.move(f.copy(stage = ReviewStage.Answer), phase)
-                        }
-                    }
+                    GamePhase.FinalReview -> state.showAnswer(f)
                     GamePhase.ShowingFinalAnswer -> error("Untimed final phase")
                 }
             }
@@ -159,7 +189,7 @@ internal class FinalRound(private val chooseTheme: (List<Int>) -> Int) {
             }
             is EndFinal -> {
                 ensure(phase == GamePhase.ShowingFinalAnswer) { invalid() }
-                state.finish()
+                state.completeQuestion(f)
             }
         }
     }

@@ -3,6 +3,9 @@ package app.session
 import app.state.QuestionDisplayItem
 import com.sick.engine.GameEngine
 import com.sick.event.AdjustPlayerScore
+import com.sick.event.ConfigureGame
+import com.sick.model.GameSettings
+import com.sick.model.GameTimerSetting.*
 import com.sick.event.HostAccepted
 import com.sick.event.HostRejected
 import com.sick.event.PauseTimer
@@ -307,13 +310,58 @@ class QuestionPlaybackTest {
         assertFalse(game.playback.view.canReplayMedia)
     }
 
+    @Test fun `custom delays do not consume question time and zero holds advance on the next dispatch`() = runTest {
+        val q = question().copy(answer = Answer.Select(listOf(
+            Answer.Select.Option("A", "No", false), Answer.Select.Option("B", "Yes", true),
+        )))
+        val game = Game(this, q, GameSettings(mapOf(
+            ANNOUNCEMENT to 1, QUESTION_OFFSET to 2, QUESTION to 2, ANSWER to 1,
+            WRONG_OPTION to 0, SHOW_ANSWER to 0,
+        )))
+        val engine = game.engine
+        game.select()
+        advanceSeconds(1)
+        assertEquals(GamePhase.ShowingQuestion, engine.phase)
+        advanceSeconds(2)
+        assertEquals(2, engine.state.timerRemaining)
+        advanceSeconds(1)
+        assertEquals(1, engine.state.timerRemaining)
+        val (a, b) = game.players
+        engine.process(PlayerBuzzed(a))
+        engine.process(SubmitOption(a, q.id, engine.state.answerAttempt!!.id, 0))
+        runCurrent()
+        assertTrue(engine.process(PlayerBuzzed(b)).isRight())
+        advanceSeconds(1)
+        assertEquals(GamePhase.ChoosingQuestion, engine.phase)
+        assertEquals(listOf(-100, -100), engine.state.players.map { it.score })
+    }
+
+    @Test fun `zero announcement and offset open immediately without bypassing media hold`() = runTest {
+        val settings = GameSettings(mapOf(ANNOUNCEMENT to 0, QUESTION_OFFSET to 0, QUESTION to 1, SHOW_ANSWER to 2))
+        for (q in listOf(question(), question(audio("intro")))) {
+            val game = Game(this, q, settings)
+            game.select()
+            runCurrent()
+            assertEquals(GamePhase.ShowingQuestion, game.engine.phase)
+            if (q.contents.isNotEmpty()) {
+                advanceSeconds(5)
+                assertEquals(1, game.engine.state.timerRemaining)
+                game.playback.skipMedia()
+            }
+            advanceSeconds(1)
+            assertEquals(GamePhase.ShowingAnswer, game.engine.phase)
+            advanceSeconds(2)
+            assertEquals(GamePhase.ChoosingQuestion, game.engine.phase)
+        }
+    }
+
     private fun TestScope.advanceSeconds(seconds: Int) {
         advanceTimeBy(seconds * 1_000L)
         runCurrent()
     }
 
     /** Two players in a one-theme pack whose first question is [question]; playback runs on [test]'s virtual time. */
-    private class Game(private val test: TestScope, question: Question<*>) {
+    private class Game(private val test: TestScope, question: Question<*>, settings: GameSettings = GameSettings()) {
         val engine = GameEngine(
             Package(
                 name = "p",
@@ -330,6 +378,7 @@ class QuestionPlaybackTest {
 
         init {
             engine.addListener(playback::onTransition)
+            engine.process(ConfigureGame(settings))
             engine.process(PlayerJoined("Alice"))
             engine.process(PlayerJoined("Bob"))
             engine.process(StartGame)

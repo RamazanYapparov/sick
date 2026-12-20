@@ -9,12 +9,17 @@ import kotlinx.coroutines.test.TestScope
 import com.sick.engine.GameEngine
 import com.sick.event.AdjustPlayerScore
 import com.sick.event.AnswerShown
+import com.sick.event.ConfigureGame
+import com.sick.event.ConfirmStake
 import com.sick.event.GameEvent
 import com.sick.event.HostAccepted
 import com.sick.event.HostRejected
+import com.sick.event.HostRemoveTheme
+import com.sick.event.HostSelectFinalTheme
 import com.sick.event.HostSkippedAnswer
 import com.sick.event.NextRound
 import com.sick.event.PauseTimer
+import com.sick.event.PickRemover
 import com.sick.event.PlayerBuzzed
 import com.sick.event.PlayerJoined
 import com.sick.event.PlayerLeft
@@ -23,13 +28,18 @@ import com.sick.event.PlayerSkipped
 import com.sick.event.QuestionRevealed
 import com.sick.event.QuestionSelected
 import com.sick.event.SelectActivePlayer
+import com.sick.event.SkipFinal
+import com.sick.event.SkipFinalQuestion
 import com.sick.event.SkipQuestion
 import com.sick.event.SkipRound
 import com.sick.event.StartGame
+import com.sick.event.WriteFinalAnswer
 import com.sick.event.TimerExpired
 import com.sick.event.TimerTick
 import com.sick.model.Answer
 import com.sick.model.Content
+import com.sick.model.GameSettings
+import com.sick.model.GameTimerSetting
 import com.sick.model.Package
 import com.sick.model.Question
 import com.sick.model.Round
@@ -455,6 +465,133 @@ class AudienceViewsTest {
         assertTrue(pair.views().host.canRemovePlayers)
         pair.go(QuestionSelected(question.id))
         assertFalse(pair.views().host.canRemovePlayers)
+    }
+
+    @Test
+    fun `all themes final selects directly and refreshes both audiences after a player loses their stake`() {
+        val settings = GameSettings(
+            timers = mapOf(GameTimerSetting.ANNOUNCEMENT to 0, GameTimerSetting.INTRODUCTION to 0),
+            playAllThemes = true, everyonePlays = false,
+        )
+        val table = finalTable(settings, listOf(100, 100, 0), "First", "Second", "Third")
+        val alice = table.players.first()
+        table.checkProgress(1, 3)
+        assertEquals(listOf("P0", "P1"), table.controls.actions.filter { it.event is PickRemover }.map { it.label })
+        assertTrue(table.controls.prompt.contains("selects a theme"))
+        assertTrue(table.controls.actions.none { it.event is SkipFinalQuestion })
+        table.act("P0")
+        table.panels.forEach { assertEquals("P0 selects a theme", assertIs<Panel.FinalSetup>(it).heading) }
+        assertTrue(table.controls.prompt.contains("Select a theme for P0"))
+        table.act("2. Second")
+
+        table.checkProgress(1, 3)
+        table.panels.forEach { assertEquals(listOf("Second"), assertIs<Panel.FinalSetup>(it).themes) }
+        assertNull(table.views().host.answerSummary)
+        table.go(ConfirmStake(table.finalStep, alice, 100))
+        assertEquals("Stakes · 1 / 2 ready", table.controls.prompt)
+        table.checkRoles(QuestionRole.Ready, null, null)
+        table.act("Close betting")
+        table.checkProgress(1, 3)
+        table.panels.forEach { assertEquals("Second", assertIs<Panel.Question>(it).theme) }
+        table.go(WriteFinalAnswer(table.finalStep, alice, 1, "Private text", submit = true))
+        assertFalse(table.views().toString().contains("Private text"))
+        assertEquals("Answers · 1 / 2 ready", table.controls.prompt)
+        table.checkRoles(QuestionRole.Ready, null, null)
+
+        table.act("Close answers")
+        table.checkProgress(1, 3)
+        table.panels.forEach { assertEquals(Panel.FinalReview("P0", "Private text", null, null), it) }
+        assertTrue(table.controls.actions.none { it.event is SkipFinal || it.event is SkipFinalQuestion })
+        table.go(checkNotNull(table.controls.judgment).reject())
+        table.act("Next player")
+        table.panels.forEach { assertEquals(Panel.FinalReview("P1", "No answer", 1, -1), it) }
+        table.act("Show correct answer")
+        table.checkProgress(1, 3)
+        table.panels.forEach { assertIs<Panel.Answer>(it) }
+        table.act("Continue")
+
+        table.checkProgress(2, 3)
+        val remaining = listOf("1. First", "3. Third")
+        table.panels.forEach {
+            val setup = assertIs<Panel.FinalSetup>(it)
+            assertEquals("P1 selects a theme", setup.heading)
+            assertEquals(remaining, setup.themes)
+        }
+        assertEquals(remaining, table.controls.actions.filter { it.event is HostSelectFinalTheme }.map { it.label })
+        table.act("3. Third")
+        assertEquals("Stakes · 0 / 1 ready", table.controls.prompt)
+        table.act("Pause")
+        table.act("Skip Question")
+        table.checkProgress(3, 3)
+        table.panels.forEach { assertEquals(listOf("First"), assertIs<Panel.FinalSetup>(it).themes) }
+        table.act("Close betting")
+        table.go(WriteFinalAnswer(table.finalStep, table.players[1], 1, "Only answer", submit = true))
+        assertEquals("P1 · 1 / 1", table.controls.prompt)
+        table.panels.forEach { assertEquals("Only answer", assertIs<Panel.FinalReview>(it).answer) }
+    }
+
+    @Test
+    fun `paused skip replaces the current announcement or live question and skip final leaves both windows`() {
+        for (announcement in listOf(0, 2)) {
+            val settings = GameSettings(mapOf(GameTimerSetting.ANNOUNCEMENT to announcement), playAllThemes = true)
+            val table = finalTable(settings, listOf(0), "First", "Second")
+            table.act("1. First")
+            table.checkProgress(1, 2)
+            table.act("Pause")
+            table.act("Skip Question")
+            table.checkProgress(2, 2)
+            table.panels.forEach {
+                if (announcement == 0) {
+                    assertEquals(listOf(ShownItem(QuestionDisplayItem.Text("Second prompt"))), assertIs<Panel.Question>(it).items)
+                } else {
+                    assertEquals(listOf("Second"), assertIs<Panel.FinalSetup>(it).themes)
+                }
+            }
+            table.act("Pause")
+            table.act("Skip Final")
+            table.panels.forEach { assertIs<Panel.FinalStandings>(it) }
+        }
+    }
+
+    @Test
+    fun `classic final still removes themes and can only skip the entire final`() {
+        val table = finalTable(GameSettings(), listOf(10), "First", "Last")
+        table.panels.forEach { assertEquals("P0 removes a theme", assertIs<Panel.FinalSetup>(it).heading) }
+        assertIs<HostRemoveTheme>(table.controls.actions.single { it.label == "1. First" }.event)
+        table.act("1. First")
+        table.panels.forEach { assertEquals(listOf("Last"), assertIs<Panel.FinalSetup>(it).themes) }
+        assertTrue(table.controls.actions.none { it.event is SkipFinalQuestion })
+        table.act("Skip Final")
+        table.panels.forEach { assertIs<Panel.FinalStandings>(it) }
+    }
+
+    private fun finalTable(settings: GameSettings, scores: List<Int>, vararg names: String): Table {
+        val round = Round("Final", RoundType.Final, names.map { Theme(it, listOf(question(Content.Text("$it prompt")))) })
+        return Table(Package("Pack", "", emptyList(), "", listOf(round)), *Array(scores.size) { "P$it" }).apply {
+            go(ConfigureGame(settings))
+            scores.forEachIndexed { i, score -> go(AdjustPlayerScore(players[i], score)) }
+            go(StartGame)
+        }
+    }
+
+    private val Table.controls get() = assertIs<HostControls.Final>(views().host.controls)
+    private val Table.finalStep get() = checkNotNull(engine.state.finalRound).step
+    private val Table.panels get() = views().let { listOf(it.host.panel, it.sharedDisplay.panel) }
+
+    private fun Table.act(label: String) = go(controls.actions.single { it.label == label }.event)
+
+    private fun Table.checkProgress(number: Int, total: Int) {
+        val expected = "Final · Question $number of $total"
+        val views = views()
+        assertEquals(expected, views.host.panelTitle)
+        assertEquals(expected, views.sharedDisplay.header)
+    }
+
+    private fun Table.checkRoles(vararg expected: QuestionRole?) {
+        val views = views()
+        for (players in listOf(views.host.players, views.sharedDisplay.players)) {
+            assertEquals(expected.toList(), players.map { it.role })
+        }
     }
 
     /**

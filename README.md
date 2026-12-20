@@ -69,6 +69,25 @@ The app starts:
    - adjust scores manually
    - advance to the next round
 
+## Game settings
+
+Open **Game Settings** in the lobby or from the **Game** menu. **Apply**
+keeps your choices across game resets and Pack changes until you quit the app.
+**Defaults** resets the form; **Cancel** discards edits. Once the game starts
+the settings are read-only.
+
+**Timers** sets whole seconds for each countdown (1–600). Time to buzz
+defaults to 30 seconds; each Answering Player gets 20 seconds after a Buzz.
+Individual attempts, group collection and the final have separate limits.
+Under **Advanced**, set a delay to 0–60 seconds; zero skips the delay.
+An announcement precedes the question. The separate delay before the
+question timer starts lets players Buzz immediately on reveal. It does
+not apply after the first audio/video playback or after a wrong answer.
+Gameplay times below are the defaults.
+
+**Final** controls which themes are played, who participates and who
+chooses or eliminates themes. These rules do not affect regular board questions.
+
 ## Auctions
 
 An auction looks like any other price on the board. Bidding starts immediately
@@ -171,15 +190,23 @@ whole-round completion flow.
 
 ## Final rounds
 
-A Pack can begin with a final or have several in any order. All registered
-players take part, including those with zero or negative scores. The roster
-stays fixed until the round ends.
+A Pack can begin with a final or have several in any order. By default all
+players participate. Turn off **Let everyone play in the final** to admit
+only positive scorers. Other players watch on their phones. Eligibility is
+fixed for one question, then checked again; if nobody qualifies, the round ends.
 
-1. Remove themes until one remains. Positive scorers take turns in ascending
-   score order, rotated so a leader removes the last theme. If nobody has
-   a positive score, everyone takes turns. The host resolves ties. Each turn
-   lasts 30 seconds. The player or host can remove a theme. On timeout the
-   game removes one at random.
+Each theme contributes its first question. By default, positive scorers
+control themes, or everyone if nobody is positive. With everyone playing,
+you can also let everyone choose or eliminate themes regardless of score.
+The host resolves ties and may act on a player's behalf. Each turn lasts
+30 seconds; timeout picks a random remaining theme.
+
+1. In a classic final, remove themes until one remains. Turns follow ascending
+   score order, rotated so a leader removes the last theme. With **Play all
+   final themes**, tap a theme to play it directly instead. Players take
+   turns from the lowest score up, skipping ineligible players. After each
+   cycle, turn order is recalculated from current scores. The last theme
+   opens automatically.
 2. Confirm a private stake on the phone within 30 seconds. The maximum is
    the player's score when betting starts. **All in** fills the field and
    still needs confirmation. Scores of 1 or less and unconfirmed stakes
@@ -201,10 +228,13 @@ stays fixed until the round ends.
    the full stake. Missing answers settle as wrong when revealed. Both
    windows show the original stake and score change after judgment.
 6. Click **Next player** to start the next reveal. After the last result,
-   click **Show correct answer**, then **Continue** to end the round.
+   click **Show correct answer**, then **Continue** to return to the unplayed
+   themes or end the round when none remain.
 
 The host can pause clocks and media, close either collection early, adjust
-scores at any time, or skip the final before review without scoring it.
+scores at any time, or skip the rest of the final before review. When playing
+all themes, **Skip Question** discards just the selected question without
+scoring it, from betting until review starts. Earlier scores are retained.
 Final answers count towards accuracy and have no Reaction Time.
 
 **Privacy limit.** Anyone joining with the same name can act as that player

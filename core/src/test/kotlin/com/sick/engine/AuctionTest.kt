@@ -16,6 +16,7 @@ class AuctionTest {
         price: Int = 500,
         answer: Answer = Answer.Simple(listOf("Yes"), emptyList()),
         extra: Int? = null,
+        settings: GameSettings? = null,
     ) {
         val question = Question(price = price, type = Question.Type.Stake,
             contents = listOf(Content.Text("Hidden")), answer = answer)
@@ -49,9 +50,51 @@ class AuctionTest {
                 play(PlayerJoined("Player $i"))
                 play(AdjustPlayerScore(id(i), score))
             }
+            if (settings != null) play(ConfigureGame(settings))
             play(StartGame)
             play(SelectActivePlayer(id(0)))
             play(PlayerSelectedQuestion(id(0), question.id, state.selectionTurn))
+        }
+    }
+
+    @Test fun `each bid and tie gets the full configured turn then the winner delay precedes the solo clock`() {
+        val settings = GameSettings(mapOf(
+            GameTimerSetting.AUCTION_BID to 2, GameTimerSetting.AUCTION_WINNER to 4,
+            GameTimerSetting.SOLO_ANSWER to 7, GameTimerSetting.ANNOUNCEMENT to 9,
+        ))
+        with(Room(600, 900, 900, settings = settings)) {
+            assertEquals(2, state.timerRemaining)
+            play(AuctionTick(turn))
+            bid(0, 500)
+            assertEquals(AuctionStage.TIE, auction.stage)
+            assertEquals(2, state.timerRemaining)
+            play(AuctionTick(turn))
+            play(ChooseBidder(id(1), turn))
+            assertEquals(2, state.timerRemaining)
+            bid(1, 900)
+            assertEquals(AuctionStage.WINNER, auction.stage)
+            assertEquals(4, state.timerRemaining)
+            expire()
+            assertEquals(GamePhase.PlayerAnswering, engine.phase)
+            assertEquals(7, state.answerTimerRemaining)
+            assertEquals(id(1), state.answeringPlayerId)
+        }
+    }
+
+    @Test fun `zero winner delay opens a held attempt immediately on forced opening or winning bid`() {
+        val settings = GameSettings(mapOf(GameTimerSetting.AUCTION_WINNER to 0, GameTimerSetting.SOLO_ANSWER to 6))
+        for (winner in 0..1) with(if (winner == 0) Room(0, settings = settings) else Room(0, 900, settings = settings)) {
+            if (winner == 1) bid(1, 900)
+            assertEquals(GamePhase.PlayerAnswering, engine.phase)
+            assertEquals(AuctionStage.ANSWER, auction.stage)
+            assertEquals(id(winner), state.answeringPlayerId)
+            assertEquals(id(winner), state.activePlayerId)
+            assertEquals(6, state.answerTimerRemaining)
+            reject(AuctionExpired(turn))
+            reject(AnswerTimerExpired(attempt))
+            play(QuestionRevealed)
+            play(AnswerTimerExpired(attempt))
+            assertEquals(if (winner == 0) -500 else 0, state.players[winner].score)
         }
     }
 

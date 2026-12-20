@@ -1,6 +1,6 @@
 package com.sick.model
 
-import com.sick.engine.ThemeEliminationOrder
+import com.sick.engine.ThemeTurnOrder
 import com.sick.state.GamePhase
 import java.util.UUID
 
@@ -22,7 +22,11 @@ data class FinalRoundState(
     val roster: List<UUID>,
     /** Original indices in the round, stable even when theme names repeat. */
     val themes: List<Int>,
-    val order: ThemeEliminationOrder,
+    val order: ThemeTurnOrder,
+    val totalQuestions: Int,
+    val questionNumber: Int,
+    /** Themes put aside while the selected question is played. */
+    val remainingThemes: List<Int> = emptyList(),
     val phase: GamePhase.Final = GamePhase.FinalThemeElimination,
     val step: UUID = UUID.randomUUID(),
     val seconds: Int = 0,
@@ -34,7 +38,7 @@ data class FinalRoundState(
     val stage: ReviewStage = ReviewStage.Name,
     val scoreChange: Int? = null,
 ) {
-    val candidates get() = if (themes.size > 1) order.candidates(themes.size - 1) else emptyList()
+    val candidates get() = if (themes.size > 1) order.candidates else emptyList()
     val remover get() = candidates.singleOrNull()
     val reviewing get() = reviewOrder[cursor]
 }

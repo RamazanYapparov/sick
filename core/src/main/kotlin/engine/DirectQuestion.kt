@@ -5,17 +5,19 @@ import com.sick.model.*
 import com.sick.service.ScoreMultiplier
 import java.util.UUID
 
-internal fun GameState.startDirect(kind: DirectKind, playerId: UUID, award: Int, loss: Int): GameState = copy(
-    directQuestion = DirectQuestionState(kind, playerId, award, loss),
-    timerRemaining = 3, answerTimerRemaining = 0,
-)
+internal fun GameState.startDirect(kind: DirectKind, playerId: UUID, award: Int, loss: Int): GameState {
+    val seconds = settings[GameTimerSetting.ANNOUNCEMENT]
+    if (seconds == 0) return openDirect(kind, playerId, award, loss)
+    return copy(
+        directQuestion = DirectQuestionState(kind, playerId, award, loss, seconds),
+        timerRemaining = seconds, answerTimerRemaining = 0,
+    )
+}
 
-internal fun GameState.openDirect(): GameState = copy(
-    directQuestion = checkNotNull(directQuestion).copy(
-        stage = DirectStage.Answer, step = UUID.randomUUID(), seconds = 0, mediaHold = true,
-    ),
-    answerAttempt = AnswerAttempt(checkNotNull(directQuestion).playerId),
-    timerRemaining = 0, answerTimerRemaining = 25,
+internal fun GameState.openDirect(kind: DirectKind, playerId: UUID, award: Int, loss: Int): GameState = copy(
+    directQuestion = DirectQuestionState(kind, playerId, award, loss, seconds = 0, stage = DirectStage.Answer, mediaHold = true),
+    answerAttempt = AnswerAttempt(playerId),
+    timerRemaining = 0, answerTimerRemaining = settings[GameTimerSetting.SOLO_ANSWER],
 )
 
 internal fun GameState.settleDirect(multiplier: ScoreMultiplier?): GameState {
@@ -40,7 +42,7 @@ internal fun GameState.advanceDirect(event: DirectEvent): GameState? {
     return when (event) {
         is DirectContinue -> if (d.stage == DirectStage.Result) exitRegularQuestion() else null
         is DirectTick -> if (d.stage != DirectStage.Announcement || d.seconds != event.fromSeconds || d.seconds <= 0) null
-            else if (d.seconds == 1) openDirect()
+            else if (d.seconds == 1) openDirect(d.kind, d.playerId, d.correctAward, d.loss)
             else copy(directQuestion = d.copy(seconds = d.seconds - 1), timerRemaining = d.seconds - 1)
         is DirectQuestionRevealed -> if (d.stage != DirectStage.Answer || !d.mediaHold) null
             else copy(directQuestion = d.copy(mediaHold = false))
@@ -63,15 +65,17 @@ internal fun GameState.startSecret(type: Question.Type.Secret): GameState {
         .first { theme -> theme.questions.any { it.id == currentQuestion?.id } }.name
     val s = SecretQuestionState(
         chooser, roster, type.variant, theme, eligible.ifEmpty { listOf(chooser) }, minimum, maximum, rule?.step ?: 0,
-        soloException = eligible.isEmpty(),
+        seconds = settings[GameTimerSetting.SECRET_RECIPIENT], soloException = eligible.isEmpty(),
     )
-    val entered = copy(secretQuestion = s, timerRemaining = 30, answerTimerRemaining = 0)
+    val entered = copy(secretQuestion = s, timerRemaining = s.seconds, answerTimerRemaining = 0)
     return if (s.candidates.size == 1) entered.assignSecret(s.candidates.single()) else entered
 }
 
 private fun GameState.assignSecret(recipient: UUID): GameState {
-    val s = checkNotNull(secretQuestion).copy(recipientId = recipient, step = UUID.randomUUID(), seconds = 30)
-    val assigned = copy(secretQuestion = s, activePlayerId = recipient, timerRemaining = 30)
+    val s = checkNotNull(secretQuestion).copy(
+        recipientId = recipient, step = UUID.randomUUID(), seconds = settings[GameTimerSetting.SECRET_PRICE],
+    )
+    val assigned = copy(secretQuestion = s, activePlayerId = recipient, timerRemaining = s.seconds)
     return if (s.minimum == s.maximum) assigned.priceSecret(s.minimum) else assigned
 }
 

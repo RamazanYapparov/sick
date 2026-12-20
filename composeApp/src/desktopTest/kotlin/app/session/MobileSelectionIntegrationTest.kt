@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.sick.service.ScoreMultiplier
 import com.sick.model.AuctionStage
+import com.sick.model.GameSettings
+import com.sick.model.GameTimerSetting
 import com.sick.model.ImagePoint
 import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
@@ -33,6 +35,35 @@ import kotlin.test.*
 
 class MobileSelectionIntegrationTest {
     private val json = ObjectMapper()
+
+    @Test fun `applying settings keeps joined players and carries the last lobby choices to replacement games`() {
+        val xml = """<package name="Settings" version="5"><rounds><round name="Round"><themes>
+            <theme name="First"><questions>${question(100)}</questions></theme>
+            </themes></round></rounds></package>"""
+        withGame(xml) { controller, join, _ ->
+            val alice = UUID.fromString(join("Alice"))
+            val settings = GameSettings(timers = mapOf(GameTimerSetting.QUESTION to 73), playAllThemes = true)
+            edt { controller.applyGameSettings(settings) }
+            val lobby = edt { controller.uiState }
+            assertEquals(alice, lobby.host.players.single().id)
+            assertEquals(settings, lobby.session.settings)
+
+            edt { controller.startGame() }
+            assertIs<HostControls.ChoosingQuestion>(edt { controller.uiState.host.controls })
+            edt { controller.applyGameSettings(GameSettings()) }
+            assertEquals(settings, edt { controller.uiState.session.settings })
+            edt { controller.resetGame() }
+            assertEquals(settings, edt { controller.uiState.session.settings })
+
+            val changed = settings.copy(everyoneChooses = true)
+            edt {
+                // Reload before the EDT consumes the ConfigureGame transition.
+                controller.applyGameSettings(changed)
+                controller.chooseLocalPack(java.nio.file.Path.of(lobby.session.loadedPackPath!!))
+            }
+            assertEquals(changed, edt { controller.uiState.session.settings })
+        }
+    }
 
     @Test fun `socket selection follows desktop playback cleans board transfers Chooser and resets identity`() {
         val xml = """<package name="Mobile test" version="5" xmlns="https://github.com/VladimirKhil/SI/blob/master/assets/siq_5.xsd">
@@ -178,7 +209,7 @@ class MobileSelectionIntegrationTest {
                 controller.finalAction(controls.actions.single { it.label == label }.event)
             }
             edt { controller.startGame() }
-            action("Skip round")
+            action("Skip Final")
             assertTrue(views().host.players.all { it.score == 0 })
             assertFalse(views().session.packHistory.values.single().finished)
             edt { controller.nextRound() }

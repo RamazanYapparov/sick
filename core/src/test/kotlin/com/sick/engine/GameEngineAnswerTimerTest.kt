@@ -1,6 +1,8 @@
 package com.sick.engine
 
 import com.sick.event.*
+import com.sick.model.GameSettings
+import com.sick.model.GameTimerSetting.*
 import com.sick.model.Player
 import com.sick.state.GamePhase
 import com.sick.test.QUESTION_IDS
@@ -28,9 +30,31 @@ class GameEngineAnswerTimerTest {
     }
 
     @Test
-    fun `GameState has answerTimerSeconds default of 20`() {
+    fun `lobby settings are frozen and every new attempt gets its full duration`() {
         val engine = GameEngine(minimalPackage())
-        assertEquals(20, engine.state.answerTimerSeconds)
+        val timers = mutableMapOf(QUESTION to 600, ANSWER to 1, ANNOUNCEMENT to 60)
+        engine.process(PlayerJoined("Alice"))
+        engine.process(PlayerJoined("Bob"))
+        assertTrue(engine.process(ConfigureGame(GameSettings(timers))).isRight())
+        timers.clear()
+        engine.process(StartGame)
+        assertTrue(engine.process(ConfigureGame(GameSettings())).isLeft())
+        val (alice, bob) = engine.state.players
+        engine.advanceToPlayerAnswering(alice)
+        assertEquals(600, engine.state.timerRemaining)
+        assertEquals(1, engine.state.answerTimerRemaining)
+        engine.process(AnswerTimerExpired(engine.state.answerAttempt!!.id))
+        engine.process(PlayerBuzzed(bob.id))
+        assertEquals(1, engine.state.answerTimerRemaining)
+        assertEquals(bob.id, engine.state.answeringPlayerId)
+    }
+
+    @Test
+    fun `invalid timer ranges and observer theme access cannot be configured`() {
+        for ((key, value) in listOf(QUESTION to 0, ANSWER to 601, INTRODUCTION to -1, SHOW_ANSWER to 61)) {
+            assertFailsWith<IllegalArgumentException> { GameSettings(mapOf(key to value)) }
+        }
+        assertFailsWith<IllegalArgumentException> { GameSettings(everyonePlays = false, everyoneChooses = true) }
     }
 
     @Test

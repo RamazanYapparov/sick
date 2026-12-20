@@ -9,9 +9,14 @@ sealed interface FinalEvent : GameEvent {
     val step: UUID
 }
 
+sealed interface FinalThemeEvent : FinalEvent {
+    val themeId: Int
+}
+
 sealed interface FinalHostEvent : FinalEvent
 data class PickRemover(override val step: UUID, val playerId: UUID) : FinalHostEvent
-data class HostRemoveTheme(override val step: UUID, val themeId: Int) : FinalHostEvent
+data class HostRemoveTheme(override val step: UUID, override val themeId: Int) : FinalHostEvent, FinalThemeEvent
+data class HostSelectFinalTheme(override val step: UUID, override val themeId: Int) : FinalHostEvent, FinalThemeEvent
 data class CloseBetting(override val step: UUID) : FinalHostEvent
 data class CloseAnswers(override val step: UUID) : FinalHostEvent
 data class JudgeFinalAnswer(
@@ -22,6 +27,7 @@ data class JudgeFinalAnswer(
 data class AdvanceReview(override val step: UUID) : FinalHostEvent
 data class EndFinal(override val step: UUID) : FinalHostEvent
 data class SkipFinal(override val step: UUID) : FinalHostEvent
+data class SkipFinalQuestion(override val step: UUID) : FinalHostEvent
 data class PauseFinal(override val step: UUID, val paused: Boolean) : FinalHostEvent
 
 data class FinalTick(override val step: UUID, val fromSeconds: Int) : FinalEvent
@@ -29,7 +35,8 @@ data class FinalTick(override val step: UUID, val fromSeconds: Int) : FinalEvent
 sealed interface FinalPlayerEvent : FinalEvent {
     val playerId: UUID
 }
-data class RemoveTheme(override val step: UUID, override val playerId: UUID, val themeId: Int) : FinalPlayerEvent
+data class RemoveTheme(override val step: UUID, override val playerId: UUID, override val themeId: Int) : FinalPlayerEvent, FinalThemeEvent
+data class SelectFinalTheme(override val step: UUID, override val playerId: UUID, override val themeId: Int) : FinalPlayerEvent, FinalThemeEvent
 data class ConfirmStake(override val step: UUID, override val playerId: UUID, val amount: Int) : FinalPlayerEvent
 
 sealed interface FinalAnswerEvent : FinalPlayerEvent {

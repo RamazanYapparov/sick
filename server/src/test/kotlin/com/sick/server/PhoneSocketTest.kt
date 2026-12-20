@@ -3,6 +3,8 @@ package com.sick.server
 import com.fasterxml.jackson.databind.JsonNode
 import com.sick.event.*
 import com.sick.model.Answer
+import com.sick.model.GameSettings
+import com.sick.model.GameTimerSetting
 import com.sick.model.Question
 import com.sick.model.RoundType
 import com.sick.server.phone.*
@@ -274,14 +276,78 @@ class PhoneSocketTest {
         }
     }
 
+    @Test fun `selecting a final theme binds the step and advances only the remaining pool`() = testApplication {
+        val engine = phoneEngine(type = RoundType.Final, themeCount = 3)
+        val (alice, bob) = engine.state.players.map { it.id }
+        engine.process(AdjustPlayerScore(alice, 50))
+        engine.process(ConfigureGame(GameSettings(playAllThemes = true, everyonePlays = false,
+            timers = mapOf(GameTimerSetting.ANNOUNCEMENT to 0))))
+        engine.process(StartGame)
+        application { installPhoneSocketRoute(engine) }
+        val sockets = createClient { install(WebSockets) }
+        fun step() = engine.state.finalRound!!.step
+        suspend fun PhonePeer.latest() = await("state") { it["view"]["revision"].asLong() == engine.state.revision }["view"]
+        fun checkObserver(view: JsonNode) {
+            assertEquals("observer", view["player"]["role"].asText())
+            assertContains(view["status"].asText(), "observing")
+            assertTrue(view["finalRound"].isNull && view["choice"].isNull && view["point"].isNull)
+            assertTrue(view["actions"].none { it.asBoolean() })
+            assertFalse(view.toString().contains("private text"))
+        }
+        sockets.webSocket("/ws") {
+            val phone = PhonePeer(this)
+            val first = phone.identify(alice)
+            assertTrue(first["actions"]["selectFinalTheme"].asBoolean())
+            assertFalse(first["actions"]["removeTheme"].asBoolean())
+            assertEquals(listOf(0, 1, 2), first["finalRound"]["themes"].map { it["id"].asInt() })
+            assertEquals(1, first["finalRound"]["questionNumber"].asInt())
+            assertEquals(3, first["finalRound"]["totalQuestions"].asInt())
+            val old = mapOf("step" to step(), "themeId" to 1)
+            sockets.webSocket("/ws") {
+                val observer = PhonePeer(this)
+                checkObserver(observer.identify(bob))
+                observer.send(old + mapOf("type" to "selectFinalTheme", "requestId" to 1, "playerId" to alice))
+                assertEquals("malformed_message", observer.await("result")["reason"].asText())
+                assertEquals("rejected", observer.command("selectFinalTheme", 1, old)["outcome"].asText())
+                assertEquals("rejected", phone.command("removeTheme", 1, old)["outcome"].asText())
+                engine.process(PauseFinal(step(), true))
+                assertFalse(phone.latest()["actions"]["selectFinalTheme"].asBoolean())
+                engine.process(PauseFinal(step(), false))
+                assertEquals("rejected", phone.command("selectFinalTheme", 2, old)["outcome"].asText())
+                val current = old + ("step" to step())
+                assertEquals("accepted", phone.command("selectFinalTheme", 3, current)["outcome"].asText())
+                assertEquals("rejected", phone.command("selectFinalTheme", 4, current)["outcome"].asText())
+                assertEquals("FinalBetting", phone.latest()["phase"].asText())
+                checkObserver(observer.latest())
+                val stake = mapOf("step" to step(), "amount" to 15)
+                assertEquals("rejected", observer.command("confirmStake", 2, stake)["outcome"].asText())
+                assertEquals("accepted", phone.command("confirmStake", 5, stake)["outcome"].asText())
+                assertEquals("FinalAnswering", phone.latest()["phase"].asText())
+                val draft = mapOf("step" to step(), "version" to 1, "text" to "private text")
+                assertEquals("accepted", phone.command("draft", 6, draft)["outcome"].asText())
+                checkObserver(observer.latest())
+                assertEquals("rejected", observer.command("submit", 3, draft)["outcome"].asText())
+                engine.process(SkipFinalQuestion(step()))
+                val second = phone.latest()["finalRound"]
+                assertEquals(2, second["questionNumber"].asInt())
+                assertEquals(listOf(0, 2), second["themes"].map { it["id"].asInt() })
+                assertEquals("rejected", phone.command("selectFinalTheme", 7, current + ("step" to step()))["outcome"].asText())
+                val next = mapOf("step" to step(), "themeId" to 2)
+                assertEquals("accepted", phone.command("selectFinalTheme", 8, next)["outcome"].asText())
+                engine.process(SkipFinalQuestion(step()))
+                val last = phone.latest()
+                assertEquals("FinalBetting", last["phase"].asText())
+                assertEquals(3, last["finalRound"]["questionNumber"].asInt())
+                assertTrue(last["finalRound"]["themes"].isEmpty)
+                assertEquals("rejected", phone.command("confirmStake", 9, stake)["outcome"].asText())
+                close()
+            }
+            close()
+        }
+    }
+
     @Test fun `private final actions survive reconnect without leaking drafts or accepting another tab's stale edits`() = testApplication {
-        val pack = phoneEngine().state.pack
-        val round = pack.rounds.single()
-        val engine = com.sick.engine.GameEngine(pack.copy(rounds = listOf(
-            round.copy(type = com.sick.model.RoundType.Final, themes = List(2) { round.themes.single() })
-        )))
-        engine.process(PlayerJoined("Alice"))
-        engine.process(PlayerJoined("Bob"))
+        val engine = phoneEngine(type = RoundType.Final, themeCount = 2)
         val (alice, bob) = engine.state.players.map { it.id }
         engine.process(AdjustPlayerScore(alice, 50))
         engine.process(StartGame)
@@ -292,6 +358,8 @@ class PhoneSocketTest {
             val phone = PhonePeer(this)
             val view = phone.identify(alice)
             assertEquals(2, view["finalRound"]["themes"].size())
+            assertTrue(view["actions"]["removeTheme"].asBoolean())
+            assertFalse(view["actions"]["selectFinalTheme"].asBoolean())
             val remove = mapOf("step" to step(), "themeId" to 1)
             assertEquals("accepted", phone.command("removeTheme", 1, remove)["outcome"].asText())
             assertEquals("rejected", phone.command("removeTheme", 2, remove)["outcome"].asText())

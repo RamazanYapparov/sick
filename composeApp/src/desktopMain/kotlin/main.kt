@@ -1,6 +1,7 @@
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.window.MenuBar
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.ui.window.application
@@ -56,6 +57,11 @@ fun main(args: Array<String>) {
             onCloseRequest = ::exitApplication,
             title = "sick - host",
         ) {
+            MenuBar {
+                Menu("Game") {
+                    Item("Game Settings...", onClick = controller::showGameSettings)
+                }
+            }
             HostApp(controller)
         }
     }

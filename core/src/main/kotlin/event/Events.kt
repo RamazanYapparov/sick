@@ -1,5 +1,6 @@
 package com.sick.event
 
+import com.sick.model.GameSettings
 import com.sick.model.ImagePoint
 import com.sick.service.ScoreMultiplier
 import java.util.UUID
@@ -10,6 +11,7 @@ sealed interface GameEvent
 data class PlayerJoined(val name: String) : GameEvent
 data class PlayerLeft(val playerId: UUID) : GameEvent
 data class PlayerRenamed(val playerId: UUID, val newName: String) : GameEvent
+data class ConfigureGame(val settings: GameSettings) : GameEvent
 data object StartGame : GameEvent
 
 // Player/question selection

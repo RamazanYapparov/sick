@@ -1,11 +1,53 @@
 package com.sick.server
 
 import com.sick.event.*
-import com.sick.model.Answer
+import com.sick.model.*
 import com.sick.server.phone.*
 import kotlin.test.*
 
 class PhoneViewTest {
+    @Test fun `losing eligibility between final questions removes options and point grants`() {
+        val image = Content.Media(Content.Type.Image, Content.Media.Source.Local(java.nio.file.Path.of("private.png")))
+        for (answer in listOf(
+            Answer.Select(listOf(Answer.Select.Option("A", "Yes", true), Answer.Select.Option("B", "No", false))),
+            Answer.Point(image, 0.2, 0.3, 1.0, 0.05),
+        )) {
+            val engine = phoneEngine(answer, RoundType.Final, themeCount = 2)
+            val (alice, bob) = engine.state.players.map { it.id }
+            engine.process(AdjustPlayerScore(alice, 1))
+            engine.process(AdjustPlayerScore(bob, 2))
+            engine.process(ConfigureGame(GameSettings(playAllThemes = true, everyonePlays = false,
+                timers = mapOf(GameTimerSetting.ANNOUNCEMENT to 0, GameTimerSetting.INTRODUCTION to 0))))
+            engine.process(StartGame)
+            fun step() = engine.state.finalRound!!.step
+            val waiting = phoneView(engine.snapshot(), bob)!!
+            assertTrue(waiting.finalRound!!.themes.isEmpty())
+            assertFalse(waiting.actions.selectFinalTheme)
+            engine.process(HostSelectFinalTheme(step(), 0))
+            engine.process(CloseBetting(step()))
+            PhoneSubscription(engine).use { phone ->
+                val first = phone.view(engine.snapshot(), alice)!!
+                assertTrue(first.actions.submit)
+                val ref = first.point?.imageRef
+                if (answer is Answer.Point) assertNotNull(ref) else assertNotNull(first.choice)
+                engine.process(CloseAnswers(step()))
+                repeat(2) { engine.process(AdvanceReview(step())) }
+                engine.process(EndFinal(step()))
+                val snapshot = engine.snapshot()
+                val participant = phoneView(snapshot, bob)!!
+                assertEquals(2, participant.finalRound!!.questionNumber)
+                assertTrue(participant.actions.submit)
+                if (ref != null) assertNull(phone.resolve(ref, snapshot))
+                val excluded = phone.view(snapshot, alice)!!
+                assertEquals("observer", excluded.player.role)
+                assertNull(excluded.finalRound)
+                assertNull(excluded.point)
+                assertNull(excluded.choice)
+                assertFalse(excluded.actions.submit)
+            }
+        }
+    }
+
     @Test fun `wrong option verdict belongs to the submitter and expires when Buzz reopens`() {
         val engine = phoneEngine(Answer.Select(listOf(
             Answer.Select.Option("A", "Yes", true), Answer.Select.Option("B", "No", false)

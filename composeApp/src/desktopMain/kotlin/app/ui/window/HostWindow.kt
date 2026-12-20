@@ -12,6 +12,7 @@ import app.ui.theme.LocalPanelSizes
 import app.ui.theme.PanelSizes
 import app.ui.theme.Palette
 import app.session.DesktopSessionController
+import app.state.HostControls
 import app.state.HostSession
 import app.state.HostView
 import app.state.Panel
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 internal fun HostWindowContent(controller: DesktopSessionController, view: HostView, session: HostSession) {
     val scoreDrafts = remember { mutableStateMapOf<String, String>() }
+    val inLobby = view.controls is HostControls.Lobby
 
     Surface(color = MaterialTheme.colors.background) {
         Row(
@@ -139,7 +141,12 @@ internal fun HostWindowContent(controller: DesktopSessionController, view: HostV
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 CompositionLocalProvider(LocalPanelSizes provides PanelSizes.Host) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(view.panelTitle, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(view.panelTitle, Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            if (inLobby) {
+                                Button(onClick = controller::showGameSettings) { Text("Game Settings") }
+                            }
+                        }
                         Box(
                             modifier = Modifier.fillMaxSize()
                                 .border(1.dp, Palette.BorderColor, RoundedCornerShape(20.dp))
@@ -153,6 +160,15 @@ internal fun HostWindowContent(controller: DesktopSessionController, view: HostV
                 }
             }
         }
+    }
+
+    if (session.showGameSettings) {
+        GameSettingsDialog(
+            settings = session.settings,
+            editable = inLobby,
+            onDismiss = controller::hideGameSettings,
+            onApply = controller::applyGameSettings,
+        )
     }
 
     // Pack browser dialog

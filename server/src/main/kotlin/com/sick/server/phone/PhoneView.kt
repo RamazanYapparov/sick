@@ -17,7 +17,8 @@ data class PhoneChoice(
 data class PhoneActions(
     val buzz: Boolean, val skip: Boolean, val select: Boolean,
     val bid: Boolean, val pass: Boolean,
-    val removeTheme: Boolean, val confirmStake: Boolean, val draft: Boolean, val submit: Boolean,
+    val removeTheme: Boolean, val selectFinalTheme: Boolean,
+    val confirmStake: Boolean, val draft: Boolean, val submit: Boolean,
     val assignSecret: Boolean, val chooseSecretPrice: Boolean,
 )
 data class PhoneAuction(
@@ -36,7 +37,8 @@ data class PhoneSecret(
 )
 data class PhoneFinalTheme(val id: Int, val name: String)
 data class PhoneFinal(
-    val roundIndex: Int, val step: UUID, val themes: List<PhoneFinalTheme>, val limit: Int?,
+    val roundIndex: Int, val questionNumber: Int, val totalQuestions: Int,
+    val step: UUID, val themes: List<PhoneFinalTheme>, val limit: Int?,
     val confirmed: Boolean, val draft: String?, val version: Long?, val locked: Boolean,
 )
 data class PhoneGroup(
@@ -61,12 +63,15 @@ fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
     val secret = state.secretView(phase, playerId)
     val group = state.groupView(playerId)
     val final = state.finalView(playerId)
+    val observing = state.finalRound != null && final == null
+    val themeTurn = !state.isTimerPaused && !final?.themes.isNullOrEmpty()
     val choice = state.choiceView(phase, playerId)
     val point = state.pointView(phase, playerId)
     val bidding = auction?.turnId != null && !state.isTimerPaused
     val duringQuestion = auction == null && direct == null && group == null && secret == null &&
         (phase == GamePhase.ShowingQuestion || phase == GamePhase.PlayerAnswering)
     val role = when {
+        observing -> "observer"
         (phase == GamePhase.PlayerAnswering && playerId == state.answeringPlayerId) ||
             (phase == GamePhase.DirectAnswering && playerId == state.directQuestion?.playerId) -> "answering"
         playerId == state.activePlayerId -> "chooser"
@@ -74,6 +79,7 @@ fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
     }
     val editing = (final?.draft != null || group?.draft != null) && !state.isTimerPaused
     val status = when {
+        observing -> if (state.isTimerPaused) "You're observing the final · Paused" else "You're observing the final"
         state.isTimerPaused -> "Paused"
         phase == GamePhase.SecretAssignment -> if (secret?.step != null) "Assign the Secret" else "${secret?.actor} is assigning the Secret"
         phase == GamePhase.SecretPrice -> if (secret?.step != null) "Choose the Secret price" else "${secret?.actor} is choosing the Secret price"
@@ -94,7 +100,11 @@ fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
         phase == GamePhase.GroupReview -> "The host is reviewing answers"
         phase == GamePhase.ShowingGroupAnswer -> "Correct answer on the Shared Display"
         phase == GamePhase.ShowingRejectedOption -> "Waiting for the next Buzz Window"
-        phase == GamePhase.FinalThemeElimination -> if (final!!.themes.isEmpty()) "Waiting for theme removal" else "Remove a theme"
+        phase == GamePhase.FinalThemeElimination -> if (state.settings.playAllThemes) {
+            if (themeTurn) "Choose a theme" else "Waiting for theme selection"
+        } else {
+            if (themeTurn) "Remove a theme" else "Waiting for theme removal"
+        }
         phase == GamePhase.FinalBetting -> if (final!!.confirmed) "Stake confirmed" else "Choose your stake"
         phase == GamePhase.RevealingFinalQuestion -> "Get ready for the final question"
         phase == GamePhase.FinalAnswering -> if (final!!.locked) "Answer locked" else "Your private answer"
@@ -123,7 +133,8 @@ fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
             skip = duringQuestion && phase == GamePhase.ShowingQuestion && !state.isTimerPaused &&
                 playerId !in state.failedBuzzPlayerIds && playerId !in state.skipVotePlayerIds,
             select = choosing, bid = bidding, pass = bidding && auction?.canPass == true,
-            removeTheme = !state.isTimerPaused && !final?.themes.isNullOrEmpty(),
+            removeTheme = themeTurn && !state.settings.playAllThemes,
+            selectFinalTheme = themeTurn && state.settings.playAllThemes,
             confirmStake = !state.isTimerPaused && ((final?.limit != null && !final.confirmed) || (group?.limit != null && !group.confirmed)),
             draft = editing, submit = !state.isTimerPaused && (editing || choice?.locked == false || point?.locked == false),
             assignSecret = !state.isTimerPaused && phase == GamePhase.SecretAssignment && secret?.step != null,
@@ -236,10 +247,14 @@ private fun GameState.groupView(id: UUID): PhoneGroup? {
 
 private fun GameState.finalView(id: UUID): PhoneFinal? {
     val f = finalRound ?: return null
+    if (id !in f.roster) return null
     val answer = f.answers[id]
-    val editing = f.phase == GamePhase.FinalAnswering && id in f.roster && answer?.locked != true
-    return PhoneFinal(currentRoundIndex, f.step,
-        if (f.remover == id) f.themes.map { PhoneFinalTheme(it, checkNotNull(currentRound).themes[it].name) } else emptyList(),
+    val editing = f.phase == GamePhase.FinalAnswering && answer?.locked != true
+    val themes = if (f.phase == GamePhase.FinalThemeElimination && f.remover == id) {
+        val round = checkNotNull(currentRound)
+        f.themes.map { PhoneFinalTheme(it, round.themes[it].name) }
+    } else emptyList()
+    return PhoneFinal(currentRoundIndex, f.questionNumber, f.totalQuestions, f.step, themes,
         f.limits[id].takeIf { f.phase == GamePhase.FinalBetting }, id in f.stakes,
         if (editing && currentQuestion?.answer is Answer.Simple) answer?.text.orEmpty() else null,
         if (editing) answer?.version ?: 0L else null, answer?.locked == true)

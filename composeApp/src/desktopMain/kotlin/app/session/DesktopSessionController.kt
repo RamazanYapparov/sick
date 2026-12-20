@@ -19,6 +19,7 @@ import com.sick.event.AnswerShown
 import com.sick.event.AuctionBid
 import com.sick.event.AuctionPass
 import com.sick.event.ChooseBidder
+import com.sick.event.ConfigureGame
 import com.sick.event.GameEvent
 import com.sick.event.HostAccepted
 import com.sick.event.HostRejected
@@ -35,6 +36,7 @@ import com.sick.event.SkipRound
 import com.sick.event.StartGame
 import com.sick.model.Answer
 import com.sick.model.Content
+import com.sick.model.GameSettings
 import com.sick.model.Package
 import com.sick.server.GameServer
 import com.sick.service.ScoreMultiplier
@@ -74,7 +76,7 @@ class DesktopSessionController(
     val canMoveToTrash: Boolean =
         Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.MOVE_TO_TRASH)
 
-    private var engine: GameEngine = createEngine(emptyPack())
+    private var engine = GameEngine(emptyPack())
     private var pointImages = createPointImages(engine)
     private var server = createServer(engine, pointImages)
     private var displayed = engine.snapshot()
@@ -121,6 +123,19 @@ class DesktopSessionController(
     fun loadPackFromDialog() {
         val path = pickSiqFile() ?: return
         loadPack(path)
+    }
+
+    fun showGameSettings() {
+        updateSession { copy(showGameSettings = true) }
+    }
+
+    fun hideGameSettings() {
+        updateSession { copy(showGameSettings = false) }
+    }
+
+    fun applyGameSettings(settings: GameSettings) {
+        dispatch(ConfigureGame(settings))
+        hideGameSettings()
     }
 
     fun showPackBrowser() {
@@ -329,7 +344,10 @@ class DesktopSessionController(
         server.stop()
         pointImages.close()
 
-        engine = createEngine(pack)
+        // Apply may still be queued for display. Take the accepted settings from the engine.
+        val settings = engine.state.settings
+        engine = GameEngine(pack)
+        check(engine.process(ConfigureGame(settings)).isRight())
         displayed = engine.snapshot()
         pointImages = createPointImages(engine)
         server = createServer(engine, pointImages)
@@ -402,8 +420,9 @@ class DesktopSessionController(
             pointPicture = if (displayed.phase.hidesQuestionContent) null else
                 (displayed.state.currentQuestion?.answer as? Answer.Point)?.let { pointImages.picture(it.image) },
         )
-        val session = (previous?.session ?: HostSession(url)).copy(
+        val session = (previous?.session ?: HostSession(url, displayed.state.settings)).copy(
             serverUrl = url,
+            settings = displayed.state.settings,
             loadedPackPath = loadedPackPath,
             scannedPacks = scannedPacks,
             isScanningPacks = isScanningPacks,
@@ -437,8 +456,6 @@ class DesktopSessionController(
 
     private fun createServer(target: GameEngine, images: PointImages) =
         GameServer(target, port, pointImage = images::png, buzzAllowed = { !target.state.isTimerPaused })
-
-    private fun createEngine(pack: Package): GameEngine = GameEngine(pack)
 
     /** Looked up when the server (re)starts, not on every published state: it walks every network interface. */
     private fun lanUrl() = "http://${resolveLanIp()}:$port"

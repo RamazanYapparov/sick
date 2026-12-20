@@ -18,7 +18,7 @@ class AuctionPlaybackTest {
     private val image = Content.Media(Content.Type.Image, Content.Media.Source.Local(Path.of("map.png")))
     private val plain = Answer.Simple(listOf("Pack solution"), emptyList())
 
-    private class Table(test: TestScope, val question: Question<*>, scores: List<Int>) {
+    private class Table(test: TestScope, val question: Question<*>, scores: List<Int>, settings: GameSettings = GameSettings()) {
         val next = Question(price = 200, type = Question.Type.Simple, contents = listOf(Content.Text("Next")), answer = question.answer)
         val engine = GameEngine(Package("Pack", "", emptyList(), "", listOf(
             Round("R", RoundType.Simple, listOf(Theme("Theme", listOf(question, next))))
@@ -33,6 +33,7 @@ class AuctionPlaybackTest {
 
         init {
             engine.addListener(playback::onTransition)
+            send(ConfigureGame(settings))
             scores.forEachIndexed { i, score ->
                 send(PlayerJoined("P$i"))
                 if (score != 0) send(AdjustPlayerScore(state.players.last().id, score))
@@ -55,6 +56,20 @@ class AuctionPlaybackTest {
     private fun TestScope.seconds(n: Int) {
         advanceTimeBy(n * 1_000L)
         runCurrent()
+    }
+
+    @Test fun `instant forced win still starts media and waits to spend solo answer time`() = runTest {
+        val t = Table(this, specialQuestion(Question.Type.Stake, plain, audio), listOf(0), GameSettings(mapOf(
+            GameTimerSetting.AUCTION_WINNER to 0, GameTimerSetting.SOLO_ANSWER to 2,
+        )))
+        assertEquals(GamePhase.PlayerAnswering, t.engine.phase)
+        assertTrue(t.playback.view.mediaHold)
+        seconds(5)
+        assertEquals(2, t.state.answerTimerRemaining)
+        t.end()
+        seconds(2)
+        assertEquals(GamePhase.ShowingAnswer, t.engine.phase)
+        assertEquals(-300, t.state.players.single().score)
     }
 
     @Test fun `each auction turn and tie gets a fresh pausable clock then a direct 25 second attempt`() = runTest {

@@ -2,6 +2,7 @@ package app.state
 
 import app.session.PackRecord
 import app.session.ScannedPackInfo
+import com.sick.model.GameSettings
 
 /**
  * The snapshot the windows render. The host window reads [host] and [session],
@@ -13,9 +14,11 @@ data class DesktopUiState(
     val session: HostSession,
 )
 
-/** The host's session fields that do not come from the game: pack, buzzer URL, messages, pack browser. */
+/** Settings and session details visible only to the host. */
 data class HostSession(
     val serverUrl: String,
+    val settings: GameSettings,
+    val showGameSettings: Boolean = false,
     val loadedPackPath: String? = null,
     val errorMessage: String? = null,
     val infoMessage: String? = null,

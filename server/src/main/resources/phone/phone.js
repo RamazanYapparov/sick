@@ -1,9 +1,43 @@
 'use strict';
 (() => {
   const el = id => document.getElementById(id);
-  const connectionLabels = {
-    connected: 'Connected', connecting: 'Connecting…', reconnecting: 'Reconnecting…', disconnected: 'Disconnected'
-  };
+  const language = el('language');
+  const languageKey = 'sick.phone.language';
+  const text = (ru, en) => language.value === 'en' ? en : ru;
+  const statusText = () => text(view.statusRu ?? view.status, view.status);
+  const seconds = value => value == null ? '' : value + text(' с', ' s');
+
+  // Only authored labels and feedback are bilingual. Names, options and drafts are never translation keys.
+  function translatePage() {
+    document.documentElement.lang = language.value;
+    for (const node of document.querySelectorAll('[data-en]')) {
+      node.dataset.ru ??= node.textContent;
+      node.textContent = text(node.dataset.ru, node.dataset.en);
+    }
+    for (const node of document.querySelectorAll('[data-en-label]')) {
+      node.dataset.ruLabel ??= node.getAttribute('aria-label');
+      node.setAttribute('aria-label', text(node.dataset.ruLabel, node.dataset.enLabel));
+    }
+  }
+
+  function feedback(id, ru = '', en = '') {
+    const node = el(id);
+    node.dataset.ru = ru;
+    node.dataset.en = en;
+    node.textContent = text(ru, en);
+  }
+
+  language.value = 'ru';
+  try {
+    if (localStorage.getItem(languageKey) === 'en') language.value = 'en';
+  } catch (_) { /* Private browsing can disable storage. */ }
+  translatePage();
+  language.addEventListener('change', () => {
+    try { localStorage.setItem(languageKey, language.value); } catch (_) { /* Keep the session preference. */ }
+    translatePage();
+    boardKey = null; // Refresh the accessible played-question labels too.
+    if (playerId) render();
+  });
   let playerId = null, socket = null;
   let identified = false, fresh = false, view = null, boardKey = null;
   let selectedTurn = null;
@@ -129,12 +163,14 @@
       amount.disabled = bid.disabled = pass.disabled = minus.disabled = plus.disabled = allIn.disabled = true;
     }
     if (!a) return;
-    const status = view.paused && a.bidder ? 'Paused · ' + a.bidder + ' is bidding' : view.status;
+    const status = view.paused && a.bidder ?
+      text(`Пауза · Ставку делает ${a.bidder}`, `Paused · ${a.bidder} is bidding`) : statusText();
     if (el('auction-status').textContent !== status) el('auction-status').textContent = status;
-    el('auction-clock').textContent = a.remaining == null ? '' : a.remaining + ' s';
+    el('auction-clock').textContent = seconds(a.remaining);
     const settled = ['WINNER', 'ANSWER', 'RESULT'].includes(a.stage);
     el('auction-lead').hidden = a.bid == null && a.stage !== 'BIDDING';
-    el('auction-lead-label').textContent = a.bid == null ? 'No bids yet' : settled ? 'Winner' : 'Leading';
+    el('auction-lead-label').textContent = a.bid == null ? text('Ставок пока нет', 'No bids yet') :
+      settled ? text('Победитель', 'Winner') : text('Лидирует', 'Leading');
     el('auction-leader').textContent = a.leader ?? '';
     el('auction-bid').textContent = String(a.bid ?? '');
     el('auction-all-in').hidden = !a.allIn;
@@ -195,12 +231,12 @@
       el('secret-recipients').replaceChildren();
       return;
     }
-    el('secret-status').textContent = view.status;
-    el('secret-clock').textContent = s.remaining == null ? '' : s.remaining + ' s';
+    el('secret-status').textContent = statusText();
+    el('secret-clock').textContent = seconds(s.remaining);
     el('secret-theme').textContent = s.theme ?? '';
     el('secret-range').textContent = s.minimum == null ? '' :
-      s.minimum === s.maximum ? String(s.minimum) : s.minimum + '–' + s.maximum + (s.priceStep > 0 ? ' (step ' + s.priceStep + ')' : '');
-    el('secret-result').textContent = s.price == null ? '' : 'Price: ' + s.price;
+      s.minimum === s.maximum ? String(s.minimum) : s.minimum + '–' + s.maximum + (s.priceStep > 0 ? text(' (шаг ', ' (step ') + s.priceStep + ')' : '');
+    el('secret-result').textContent = s.price == null ? '' : text('Цена: ', 'Price: ') + s.price;
     el('secret-solo').hidden = !s.soloException;
     const recipients = el('secret-recipients');
     if (secretStep !== s.step) {
@@ -242,24 +278,24 @@
     const d = connected() && view.directQuestion;
     el('direct').hidden = !d || d.kind === 'Auction';
     if (!d) return;
-    el('direct-kind').textContent = d.kind === 'NoRisk' ? 'No risk' : 'Secret';
+    el('direct-kind').textContent = d.kind === 'NoRisk' ? text('Без риска', 'No risk') : text('Кот в мешке', 'Secret');
     el('direct-player').textContent = d.player ?? '';
-    el('direct-award').textContent = 'Potential award: ' + d.award;
-    el('direct-clock').textContent = d.remaining == null ? '' : d.remaining + ' s';
+    el('direct-award').textContent = text('Возможный выигрыш: ', 'Potential award: ') + d.award;
+    el('direct-clock').textContent = seconds(d.remaining);
     el('direct-delta').textContent = d.delta == null ? '' : (d.delta > 0 ? '+' : '') + d.delta;
-    el('direct-status').textContent = view.status;
+    el('direct-status').textContent = statusText();
   }
 
   function renderGroup() {
     const g = connected() && view.groupQuestion;
     el('group').hidden = !g;
-    el('collection-clock').textContent = g && g.remaining > 0 ? g.remaining + ' s' : '';
+    el('collection-clock').textContent = g && g.remaining > 0 ? seconds(g.remaining) : '';
     if (!g) return;
-    el('group-kind').textContent = g.kind === 'StakeAll' ? 'Stakes for all' :
-      g.kind === 'FirstCorrect' ? 'For all · Race' : 'For all';
+    el('group-kind').textContent = g.kind === 'StakeAll' ? text('Ставки для всех', 'Stakes for all') :
+      g.kind === 'FirstCorrect' ? text('Для всех · Гонка', 'For all · Race') : text('Для всех', 'For all');
     el('group-theme').textContent = g.theme ?? '';
-    el('group-price').textContent = g.price == null ? '' : 'Price: ' + g.price;
-    el('group-status').textContent = view.status;
+    el('group-price').textContent = g.price == null ? '' : text('Цена: ', 'Price: ') + g.price;
+    el('group-status').textContent = statusText();
     el('group-race-help').hidden = g.kind !== 'FirstCorrect' || view.phase !== 'GroupAnswering';
   }
 
@@ -300,10 +336,12 @@
       editStep = f.step;
     }
     el('final').hidden = false;
-    el('final-status').textContent = view.status;
+    el('final-status').textContent = statusText();
     el('answer-help').textContent = f.kind === 'FirstCorrect' ?
-      'Only an explicit Submit enters the race. Saved drafts do not enter. Blank answers cannot be submitted.' :
-      'When time runs out or the host closes answers, your last saved draft is submitted automatically. A blank draft counts as no answer.';
+      text('В гонке участвуют только отправленные ответы. Черновики не учитываются. Пустой ответ отправить нельзя.',
+        'Only an explicit Submit enters the race. Saved drafts do not enter. Blank answers cannot be submitted.') :
+      text('Когда время истечёт или ведущий закроет приём ответов, последний сохранённый черновик отправится автоматически. Пустой черновик не считается ответом.',
+        'When time runs out or the host closes answers, your last saved draft is submitted automatically. A blank draft counts as no answer.');
     const themes = el('final-themes');
     const themeAction = view.actions.selectFinalTheme ? 'selectFinalTheme' : 'removeTheme';
     if (themeStep !== f.step) {
@@ -326,7 +364,7 @@
     el('betting').hidden = !betting;
     if (!betting) stake.value = '';
     else {
-      el('stake-label').textContent = 'Stake (1–' + f.limit + ')';
+      el('stake-label').textContent = text('Ставка', 'Stake') + ' (1–' + f.limit + ')';
       stake.disabled = el('all-in').disabled = !allowed('confirmStake');
       el('confirm-stake').disabled = stake.disabled || !validStake();
     }
@@ -353,8 +391,9 @@
     el('submit-answer').disabled = editor.disabled || (f.kind === 'FirstCorrect' && !editor.value.trim());
     const status = el('save-status');
     status.dataset.saved = String(!edit.dirty && f.version > 0);
-    status.textContent = edit.conflict ? 'Not saved. Edit again or submit this text.' :
-      edit.dirty ? 'Changes not yet saved' : f.version ? 'Saved on host' : 'No draft saved';
+    status.textContent = edit.conflict ? text('Не сохранено. Измените текст или отправьте его как есть.', 'Not saved. Edit again or submit this text.') :
+      edit.dirty ? text('Изменения ещё не сохранены', 'Changes not yet saved') :
+      f.version ? text('Сохранено у ведущего', 'Saved on host') : text('Нет сохранённого черновика', 'No draft saved');
     scheduleDraft();
   }
 
@@ -454,13 +493,15 @@
     for (const radio of options.querySelectorAll('input')) radio.disabled = disabled;
     const status = el('choice-status');
     status.dataset.verdict = choice.verdict || '';
-    status.textContent = choice.verdict ? view.status : locked ? 'Answer submitted' :
-      sending ? 'Submitting…' : view.paused ? 'Paused' : 'Choose one answer';
+    status.textContent = choice.verdict ? statusText() : locked ? text('Ответ отправлен', 'Answer submitted') :
+      sending ? text('Отправка…', 'Submitting…') : view.paused ? text('Пауза', 'Paused') : text('Выберите один ответ', 'Choose one answer');
     el('choice-help').textContent = choice.verdict ? '' :
-      locked ? (collection() ? 'Waiting for review' : 'Checking your answer…') :
-      view.groupQuestion?.kind === 'FirstCorrect' ? 'Only an explicit Submit enters the race. Saved drafts do not enter. Your choice stays private.' :
-      collection() ? 'Only submitted answers count. Your choice stays private until review.' :
-      'You can change your choice until you submit. Scoring is automatic.';
+      locked ? (collection() ? text('Ждём проверки', 'Waiting for review') : text('Проверяем ответ…', 'Checking your answer…')) :
+      view.groupQuestion?.kind === 'FirstCorrect' ?
+        text('В гонке участвуют только отправленные ответы. Черновики не учитываются. Ваш выбор скрыт.',
+          'Only an explicit Submit enters the race. Saved drafts do not enter. Your choice stays private.') :
+      collection() ? text('Учитываются только отправленные ответы. До проверки ваш выбор скрыт.', 'Only submitted answers count. Your choice stays private until review.') :
+      text('До отправки можно изменить выбор. Очки начисляются автоматически.', 'You can change your choice until you submit. Scoring is automatic.');
     submitChoice.hidden = locked;
     submitChoice.disabled = disabled || choiceDraft.optionId == null;
   }
@@ -479,16 +520,16 @@
     const turn = attemptId ? { attemptId } :
       { step: collection().step, version: collection().version + 1 };
     sendCommand('submit', { ...turn, questionId, ...draft.spot }, draft);
-  });
+  }, text);
 
   function render() {
     const online = connected();
     const connection = el('connection');
     const state = online ? 'connected' : !socket ? 'disconnected' : attempt ? 'reconnecting' : 'connecting';
-    if (connection.dataset.state !== state) {
-      connection.dataset.state = state;
-      connection.textContent = connectionLabels[state];
-    }
+    const label = online ? text('Подключено', 'Connected') : !socket ? text('Нет связи', 'Disconnected') :
+      attempt ? text('Переподключение…', 'Reconnecting…') : text('Подключение…', 'Connecting…');
+    if (connection.dataset.state !== state) connection.dataset.state = state;
+    if (connection.textContent !== label) connection.textContent = label;
     if (view) {
       el('greeting').textContent = view.player.name;
       el('score').textContent = String(view.player.score);
@@ -501,10 +542,10 @@
     const observing = view?.player.role === 'observer';
     const final = view?.finalRound;
     const info = el('final-info');
-    const label = !online ? '' : observing ? view.status :
-      final?.totalQuestions > 1 ? `Final · Question ${final.questionNumber} of ${final.totalQuestions}` : '';
-    info.hidden = !label;
-    if (info.textContent !== label) info.textContent = label;
+    const finalInfo = !online ? '' : observing ? statusText() : final?.totalQuestions > 1 ?
+      text(`Финал · Вопрос ${final.questionNumber} из ${final.totalQuestions}`, `Final · Question ${final.questionNumber} of ${final.totalQuestions}`) : '';
+    info.hidden = !finalInfo;
+    if (info.textContent !== finalInfo) info.textContent = finalInfo;
     renderCollection();
     renderChoice();
     renderPoint(online && view.point, !!collection(), view?.paused, hasPending('submit'), view?.actions.submit);
@@ -535,7 +576,7 @@
           button.type = 'button';
           button.textContent = String(question.price);
           button.dataset.played = String(question.played);
-          button.setAttribute('aria-label', theme.name + ', ' + question.price + (question.played ? ', played' : ''));
+          button.setAttribute('aria-label', theme.name + ', ' + question.price + (question.played ? text(', сыгран', ', played') : ''));
           button.addEventListener('click', () => sendCommand('select', {
             questionId: question.id, selectionTurn: board.selectionTurn
           }));
@@ -568,12 +609,13 @@
     selectedTurn = null;
     if (old && old.readyState !== WebSocket.CLOSED) old.close();
   }
-  function reconnect(ws, message) {
+  function reconnect(ws, ru, en) {
     if (ws !== socket) return;
     const uncertain = pending.size > 0;
     disconnect();
-    el('result').textContent = message || (uncertain ?
-      'Connection lost. Command outcome uncertain. Refreshing state…' : '');
+    if (!ru && uncertain) feedback('result', 'Связь потеряна. Неизвестно, выполнена ли команда. Обновляем данные…',
+      'Connection lost. Command outcome uncertain. Refreshing state…');
+    else feedback('result', ru, en);
     render();
     const delay = Math.min(10000, 500 * Math.pow(2, Math.min(attempt++, 5))) * (0.8 + Math.random() * 0.2);
     reconnectTimer = setTimeout(connect, delay);
@@ -588,9 +630,34 @@
     el('board').replaceChildren();
     stopKeepingAwake();
     el('game').hidden = true;
+    el('join-section').prepend(language);
     el('join-section').hidden = false;
     el('join-btn').disabled = false;
-    el('join-error').textContent = "You're no longer in the game. Join again.";
+    feedback('join-error', 'Вы больше не в игре. Войдите ещё раз.', "You're no longer in the game. Join again.");
+  }
+
+  function rejection(reason, command) {
+    switch (reason) {
+      case 'paused': return 'Игра приостановлена';
+      case 'expired_request': return 'Срок действия запроса истёк';
+      case 'malformed_message': return 'Некорректная команда';
+      case 'player_gone': return 'Игрок больше не в игре';
+      case 'player_error': return 'Ошибка игрока';
+      case 'forbidden_selection': return 'Только выбирающий может выбрать вопрос';
+      case 'stale_turn': return 'Время выбора вопроса закончилось';
+      case 'question_unavailable': return 'Вопрос уже сыгран или недоступен в этом раунде';
+      case 'wrong_phase_or_ineligible':
+        switch (command.type) {
+          case 'buzz': return 'Сейчас нельзя нажать кнопку';
+          case 'skip': return 'Сейчас нельзя пропустить вопрос';
+          case 'select': return 'Сейчас нельзя выбрать вопрос';
+          case 'assignSecret': case 'chooseSecretPrice': return 'Это действие с «Котом в мешке» больше недоступно';
+          case 'bid': case 'pass': return 'Это действие на аукционе недоступно';
+          case 'submit': case 'draft': return 'Ответ больше не принимается';
+          default: return 'Это действие больше недоступно';
+        }
+      default: return 'Команда отклонена';
+    }
   }
   function connect() {
     if (!playerId) return;
@@ -600,7 +667,7 @@
     const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
     socket = ws;
     render();
-    handshakeTimer = setTimeout(() => reconnect(ws, 'Identification timed out. Reconnecting…'), 10000);
+    handshakeTimer = setTimeout(() => reconnect(ws, 'Время ожидания входа истекло. Переподключение…', 'Identification timed out. Reconnecting…'), 10000);
     ws.onopen = () => {
       if (socket === ws) ws.send(JSON.stringify({ type: 'identify', version: 1, playerId }));
     };
@@ -614,7 +681,7 @@
         identified = true;
       } else if (message.type === 'state' && identified) {
         if (fresh && view && message.view.revision <= view.revision) return;
-        if (!fresh || message.view.revision > feedbackRevision) el('result').textContent = '';
+        if (!fresh || message.view.revision > feedbackRevision) feedback('result');
         view = message.view;
         if (view.phase === 'GameOver') stopKeepingAwake();
         fresh = true;
@@ -642,11 +709,12 @@
         // the status of a more recent snapshot.
         if (!view || message.revision >= view.revision) {
           feedbackRevision = message.revision;
-          el('result').textContent = message.outcome === 'accepted' ? '' :
-            message.outcome === 'late_buzz' ? 'Late Buzz recorded' : (message.message || 'Command rejected');
+          if (message.outcome === 'accepted') feedback('result');
+          else if (message.outcome === 'late_buzz') feedback('result', 'Позднее нажатие учтено', 'Late Buzz recorded');
+          else feedback('result', rejection(message.reason, command), message.message || 'Command rejected');
         }
       } else if (message.type === 'error') {
-        return reconnect(ws, 'Protocol error. Reconnecting…');
+        return reconnect(ws, 'Ошибка протокола. Переподключение…', 'Protocol error. Reconnecting…');
       }
       render();
     };
@@ -659,14 +727,15 @@
     const id = ++requestId;
     const timer = setTimeout(() => {
       if (!pending.has(id)) return;
-      reconnect(ws, 'No acknowledgement. Command outcome uncertain. Refreshing state…');
+      reconnect(ws, 'Нет подтверждения. Неизвестно, выполнена ли команда. Обновляем данные…',
+        'No acknowledgement. Command outcome uncertain. Refreshing state…');
     }, 5000);
     pending.set(id, {
       type, timer, turnId: fields.turnId, selectionTurn: fields.selectionTurn, step: fields.step, version: fields.version, collectionKey,
       attemptId: fields.attemptId,
       point, choice: fields.optionId != null ? choiceDraft : null
     });
-    el('result').textContent = '';
+    feedback('result');
     try { ws.send(JSON.stringify({ type, requestId: id, ...fields })); }
     catch (_) { return reconnect(ws); }
     render();
@@ -676,9 +745,14 @@
   el('join-form').addEventListener('submit', async event => {
     event.preventDefault();
     const name = el('name-input').value.trim();
-    if (!name || el('join-btn').disabled) return;
+    if (el('join-btn').disabled) return;
+    if (!name) {
+      feedback('join-error', 'Введите имя', 'Name is required');
+      el('name-input').focus();
+      return;
+    }
     el('join-btn').disabled = true;
-    el('join-error').textContent = '';
+    feedback('join-error');
     // Start playback inside the JOIN gesture, before the network round trip.
     keepAwake = el('keep-awake').checked;
     requestScreen();
@@ -687,18 +761,27 @@
         method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ name }).toString()
       });
-      if (!response.ok) throw new Error(await response.text());
+      if (!response.ok) {
+        if (response.status === 403) feedback('join-error', 'Игра уже началась', 'Game already started');
+        else feedback('join-error', 'Не удалось войти. Проверьте имя и попробуйте ещё раз.', 'Could not join. Check your name and try again.');
+        return;
+      }
       playerId = (await response.json()).playerId;
-      el('join-section').hidden = true;
-      el('game').hidden = false;
-      el('greeting').textContent = name;
-      el('score').hidden = true;
-      el('result').textContent = '';
-      connect();
-    } catch (error) {
-      stopKeepingAwake();
-      el('join-error').textContent = error.message || 'Connection lost';
-      el('join-btn').disabled = false;
+    } catch (_) {
+      feedback('join-error', 'Связь потеряна', 'Connection lost');
+      return;
+    } finally {
+      if (!playerId) {
+        stopKeepingAwake();
+        el('join-btn').disabled = false;
+      }
     }
+    el('join-section').hidden = true;
+    el('game-header').append(language);
+    el('game').hidden = false;
+    el('greeting').textContent = name;
+    el('score').hidden = true;
+    feedback('result');
+    connect();
   });
 })();

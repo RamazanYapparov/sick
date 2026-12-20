@@ -2,6 +2,8 @@
 
 package app.ui.components
 
+import app.i18n.language
+
 import app.state.PlayerChoice
 import app.state.PlayerView
 import app.state.QuestionRole
@@ -77,31 +79,30 @@ internal fun PlayerEditorRow(
     if (confirmRemove) {
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
-            title = { Text("Remove ${player.name}?") },
-            text = { Text("Their score (${player.score}) will be lost.") },
+            title = { Text("${language.text("Удалить игрока", "Remove")} ${player.name}?") },
+            text = { Text("${language.text("Счёт игрока", "Their score")} (${player.score}) ${language.text("будет потерян.", "will be lost.")}") },
             confirmButton = {
-                Button(onClick = { confirmRemove = false; onRemove() }) { Text("Remove") }
+                Button(onClick = { confirmRemove = false; onRemove() }) { Text(language.text("Удалить", "Remove")) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmRemove = false }) { Text("Cancel") }
+                TextButton(onClick = { confirmRemove = false }) { Text(language.text("Отмена", "Cancel")) }
             },
         )
     }
     Card(backgroundColor = Palette.roleBackground(player.role), shape = RoundedCornerShape(16.dp), elevation = 2.dp) {
         Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!expanded) {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PlayerTitle(player)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { expanded = true }) {
-                            Text("Edit")
+                            Text(language.text("Счёт", "Edit"))
                         }
                         OutlinedButton(onClick = { confirmRemove = true }, enabled = canRemove) {
-                            Text("Remove")
+                            Text(language.text("Удалить", "Remove"))
                         }
                     }
                 }
@@ -117,7 +118,7 @@ internal fun PlayerEditorRow(
                     OutlinedTextField(
                         value = scoreDelta,
                         onValueChange = { onScoreChange(it.filter(Char::isDigit)) },
-                        label = { Text("Score delta") },
+                        label = { Text(language.text("Изменить на", "Score delta")) },
                         modifier = Modifier.width(140.dp),
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -151,8 +152,8 @@ private fun PlayerTitle(player: PlayerView) {
     val textColor = Palette.roleText(player.role) ?: Color.Unspecified
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("${player.name}  ${player.score}", fontWeight = FontWeight.Bold, color = textColor)
-        if (player.role == QuestionRole.Ready) Text("Ready", color = Palette.PlayerAnsweringText)
-        if (player.isChooser) Text("Chooser", color = Palette.AccentGold, fontWeight = FontWeight.Bold)
+        if (player.role == QuestionRole.Ready) Text(language.ready, color = Palette.PlayerAnsweringText)
+        if (player.isChooser) Text(language.text("Выбирает", "Chooser"), color = Palette.AccentGold, fontWeight = FontWeight.Bold)
         player.reactionMillis?.let { Text(formatReactionTime(it), color = Palette.SecondaryText) }
     }
 }

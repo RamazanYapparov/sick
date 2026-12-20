@@ -30,9 +30,9 @@ class SpecialAudienceViewsTest {
             assertFalse(t.views.toString().contains("Classified option"))
             t.panels.forEach {
                 val announcement = assertIs<Panel.FinalSetup>(it)
-                assertTrue(announcement.heading.contains("No risk"))
+                assertTrue(announcement.heading.contains("Без риска"))
                 assertTrue(announcement.heading.contains("P0"))
-                assertTrue(announcement.themes.contains("Potential award 600"))
+                assertTrue(announcement.themes.contains("Возможный выигрыш 600"))
             }
             assertTrue(t.controls.actions.any { it.event == SkipQuestion })
             seconds(3)
@@ -82,7 +82,7 @@ class SpecialAudienceViewsTest {
                     val result = assertIs<Panel.FinalReview>(it)
                     assertEquals(250, result.stake)
                     assertEquals(250, result.scoreChange)
-                    assertEquals("Awarded", result.outcomeLabel)
+                    assertEquals("Начислено", result.outcomeLabel)
                 }
                 assertEquals(250, t.state.players[1].score)
                 assertNull(t.state.answerAttempt)
@@ -91,7 +91,7 @@ class SpecialAudienceViewsTest {
                 assertEquals(GamePhase.ShowingSecretAward, t.engine.phase)
             } else {
                 t.hidden()
-                t.panels.forEach { assertTrue(assertIs<Panel.FinalSetup>(it).themes.contains("Potential award 250")) }
+                t.panels.forEach { assertTrue(assertIs<Panel.FinalSetup>(it).themes.contains("Возможный выигрыш 250")) }
                 seconds(3)
                 assertTrue(t.views.host.answerSummary!!.toString().contains("Private solution"))
                 assertFalse(t.views.sharedDisplay.toString().contains("Private solution"))
@@ -108,10 +108,10 @@ class SpecialAudienceViewsTest {
         val forbidden = SpecialTable(this, listOf(specialQuestion(Question.Type.Secret(null, true, rule))), listOf(0, 0, 0))
         forbidden.reject(AssignSecret(forbidden.s.step, forbidden.ids[0], forbidden.ids[0]))
         val solo = SpecialTable(this, listOf(specialQuestion(Question.Type.Secret(null, true, rule))))
-        solo.panels.forEach { assertTrue(assertIs<Panel.FinalSetup>(it).heading.contains("Solo exception")) }
+        solo.panels.forEach { assertTrue(assertIs<Panel.FinalSetup>(it).heading.contains("Один игрок")) }
         assertEquals(solo.ids.single(), solo.s.recipientId)
         solo.send(solo.controls.secretPrice!!.choose(250))
-        solo.panels.forEach { assertTrue(assertIs<Panel.FinalSetup>(it).heading.contains("Solo exception")) }
+        solo.panels.forEach { assertTrue(assertIs<Panel.FinalSetup>(it).heading.contains("Один игрок")) }
     }
 
     @Test fun `private betting reveals readiness not stakes and provides no host proxy`() = runTest {
@@ -157,7 +157,7 @@ class SpecialAudienceViewsTest {
         assertFalse(t.views.toString().contains("Submitted full text"))
         assertEquals(listOf(null, QuestionRole.Ready), t.views.sharedDisplay.players.map { it.role })
         t.send(CloseAnswers(t.g.step))
-        t.panels.forEach { assertEquals(Panel.FinalReview("P0", null, null, null, baseLabel = "Price"), it) }
+        t.panels.forEach { assertEquals(Panel.FinalReview("P0", null, null, null, baseLabel = "Цена"), it) }
         advanceTimeBy(500)
         t.send(AdjustPlayerScore(t.ids[0], 1000))
         advanceTimeBy(500)
@@ -220,7 +220,7 @@ class SpecialAudienceViewsTest {
             repeat(2) {
                 t.send(AdvanceReview(t.g.step))
                 seconds(1)
-                t.panels.forEach { panel -> assertEquals("No answer", assertIs<Panel.FinalReview>(panel).answer) }
+                t.panels.forEach { panel -> assertEquals("Нет ответа", assertIs<Panel.FinalReview>(panel).answer) }
                 assertFalse(t.views.sharedDisplay.toString().contains("Private solution"))
             }
             t.send(AdvanceReview(t.g.step))

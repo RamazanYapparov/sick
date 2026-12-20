@@ -1,5 +1,7 @@
 package app.ui.window
 
+import app.i18n.language
+
 import app.session.MediaSlot
 import app.state.AudioPlaybackState
 import app.state.Panel
@@ -67,7 +69,7 @@ internal fun PanelContent(
         is Panel.Question -> QuestionPanel(panel, audioPlayback, onMediaEnded)
         is Panel.Answer -> AnswerPanel(panel, audioPlayback, onMediaEnded)
         Panel.Empty -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No active question", color = Palette.MutedText)
+            Text(language.text("Нет активного вопроса", "No active question"), color = Palette.MutedText)
         }
     }
 }
@@ -91,7 +93,7 @@ private fun RevealingPanel(panel: Panel.Revealing) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(panel.theme, fontSize = sizes.title, fontWeight = FontWeight.Bold, color = Palette.AccentGold)
-            Text("${panel.price} points", fontSize = sizes.body, color = Color.White)
+            Text(language.points(panel.price), fontSize = sizes.body, color = Color.White)
         }
     }
 }
@@ -120,7 +122,7 @@ private fun QuestionPanel(
                 Column(Modifier.weight(1f)) {
                     Text(panel.theme, fontSize = sizes.title, fontWeight = FontWeight.Bold, color = Palette.AccentGold)
                     panel.price?.let { price ->
-                        val label = panel.winner?.let { "$it · ${panel.priceLabel ?: "Winning bid"} $price" } ?: "$price points"
+                        val label = panel.winner?.let { "$it · ${panel.priceLabel ?: language.winningBid} $price" } ?: language.points(price)
                         Text(label, fontSize = sizes.body, color = Color.White)
                     }
                 }
@@ -150,7 +152,7 @@ internal fun TimerText(timer: TimerView) {
         Text("${timer.seconds}", fontSize = sizes.timer, fontWeight = FontWeight.Bold, color = Palette.TimerColor)
         if (timer.paused || timer.mediaHold) {
             Text(
-                if (timer.paused) "Paused" else "Media Hold",
+                if (timer.paused) language.paused else language.mediaHold,
                 fontSize = sizes.body, fontWeight = FontWeight.Bold, color = Palette.TimerColor,
             )
         }
@@ -174,7 +176,7 @@ private fun AnswerPanel(
             modifier = Modifier.fillMaxWidth().padding(sizes.padding),
             verticalArrangement = Arrangement.spacedBy(sizes.gap),
         ) {
-            Text("Answer", fontSize = sizes.title, fontWeight = FontWeight.Bold, color = Palette.AccentGold)
+            Text(language.text("Ответ", "Answer"), fontSize = sizes.title, fontWeight = FontWeight.Bold, color = Palette.AccentGold)
             panel.result?.let { result ->
                 Row(
                     Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(sizes.gap),
@@ -184,7 +186,7 @@ private fun AnswerPanel(
                         "${result.winner} · ${result.baseLabel} ${result.bid}", Modifier.weight(1f),
                         fontSize = sizes.body, color = Color.White,
                     )
-                    if (result.paused) Text("Paused", fontSize = sizes.body, color = Palette.TimerColor)
+                    if (result.paused) Text(language.paused, fontSize = sizes.body, color = Palette.TimerColor)
                     Text(
                         if (result.delta >= 0) "+${result.delta}" else result.delta.toString(),
                         fontSize = sizes.title, fontWeight = FontWeight.Bold,
@@ -200,7 +202,7 @@ private fun AnswerPanel(
                     }
                     if (panel.wrongAnswers.isNotEmpty()) {
                         Spacer(Modifier.height(4.dp))
-                        Text("Wrong:", fontSize = bodySize, color = Color.White)
+                        Text("${language.wrong}:", fontSize = bodySize, color = Color.White)
                         panel.wrongAnswers.forEach { wrong ->
                             Text(wrong, fontSize = bodySize, color = Palette.PlayerFailedText)
                         }
@@ -473,11 +475,11 @@ internal fun ShownImage(shown: ShownItem, bodySize: TextUnit) {
     val bitmap = if (shown.picture != null) shown.picture.bitmap else remember(item) { item.loadBitmap().getOrNull() }
     if (bitmap == null) {
         if (shown.picture?.loading == true) {
-            Text("Loading image…", color = Color.White, fontSize = bodySize)
+            Text(language.loadingImage, color = Color.White, fontSize = bodySize)
         } else {
             val message = when (item) {
-                is QuestionDisplayItem.LocalImage -> "Image not found: ${item.absolutePath}"
-                is QuestionDisplayItem.RemoteImage -> "Image unavailable: ${item.url}"
+                is QuestionDisplayItem.LocalImage -> "${language.text("Изображение не найдено", "Image not found")}: ${item.absolutePath}"
+                is QuestionDisplayItem.RemoteImage -> "${language.text("Изображение недоступно", "Image unavailable")}: ${item.url}"
             }
             Text(message, color = Color.Red, fontSize = bodySize)
         }

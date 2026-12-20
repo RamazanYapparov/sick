@@ -6,14 +6,16 @@ const vm = require('node:vm');
 const script = readFileSync(resolve(__dirname, '../../main/resources/phone/point.js'), 'utf8') + '\n' + readFileSync(resolve(__dirname, '../../main/resources/phone/phone.js'), 'utf8');
 
 // Small DOM/socket harness runs the shipped client without a frontend toolchain.
-async function phone({ wakeLock, keepAwake = true, setup } = {}) {
+async function phone({ wakeLock, keepAwake = true, language = 'en', setup } = {}) {
   const elements = new Map(), sockets = [], timers = new Map();
   let now = 0, timerId = 0;
   class Element {
     constructor(tag = 'div') { this.tag = tag; this.children = []; this.events = {}; this.dataset = {}; this.style = {}; this.disabled = false; this.hidden = false; this.value = ''; this.textContent = ''; }
     addEventListener(type, fn) { this.events[type] = fn; }
     setAttribute(name, value) { this[name] = value; }
+    getAttribute(name) { return this[name]; }
     append(...children) { this.children.push(...children); }
+    prepend(...children) { this.children.unshift(...children); }
     replaceChildren(...children) { this.children = children; }
     querySelectorAll(tag) { return this.children.flatMap(child => [...(child.tag === tag ? [child] : []), ...child.querySelectorAll(tag)]); }
     click() { if (!this.disabled) return this.events.click?.(); }
@@ -21,7 +23,11 @@ async function phone({ wakeLock, keepAwake = true, setup } = {}) {
     set innerHTML(_) { throw new Error('Untrusted text must not be interpreted as HTML'); }
   }
   const document = {
-    visibilityState: 'visible', events: {}, activeElement: null,
+    visibilityState: 'visible', events: {}, activeElement: null, documentElement: {},
+    querySelectorAll(selector) {
+      const key = selector === '[data-en]' ? 'en' : 'enLabel';
+      return [...elements.values()].filter(node => key in node.dataset);
+    },
     getElementById(id) { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); },
     createElement(tag) { return new Element(tag); },
     addEventListener(type, fn) { this.events[type] = fn; }
@@ -42,6 +48,10 @@ async function phone({ wakeLock, keepAwake = true, setup } = {}) {
   const context = {
     document, window: new Element(), navigator: { wakeLock }, WebSocket, location: { protocol: 'http:', host: 'localhost:8080' }, URLSearchParams,
     fetch: async () => ({ ok: true, json: async () => ({ playerId: 'alice-id' }) }),
+    localStorage: {
+      getItem() { return language; },
+      setItem(key, value) { language = value; }
+    },
     setTimeout(fn, delay) { const id = ++timerId; timers.set(id, { at: now + delay, fn }); return id; },
     setInterval(fn, delay) { const id = ++timerId; timers.set(id, { at: now + delay, fn, delay }); return id; },
     clearTimeout(id) { timers.delete(id); },
@@ -67,8 +77,81 @@ async function phone({ wakeLock, keepAwake = true, setup } = {}) {
     }
     now = until;
   }
-  return { el, ready, sockets, advance, timers, document, window: context.window, buttons: () => el('board').querySelectorAll('button') };
+  function switchLanguage(value) {
+    el('language').value = value;
+    el('language').events.change();
+  }
+  return { el, ready, sockets, advance, timers, document, switchLanguage, window: context.window, buttons: () => el('board').querySelectorAll('button') };
 }
+
+test('Russian is the default; switching a live phone translates labels and errors without changing content', async () => {
+  const storage = new Map();
+  function setup(context, el) {
+    context.localStorage = {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value)
+    };
+    el('buzz').textContent = 'ОТВЕТИТЬ!';
+    el('buzz').dataset.en = 'BUZZ!';
+    el('board').setAttribute('aria-label', 'Выберите вопрос');
+    el('board').dataset.enLabel = 'Choose a question';
+  }
+  const p = await phone({ setup });
+  const view = snapshot();
+  view.player.name = 'Connected';
+  view.board.themes[0].name = 'Wrong';
+  const ws = p.ready(undefined, view);
+  assert.equal(p.document.documentElement.lang, 'ru');
+  assert.equal(p.el('connection').textContent, 'Подключено');
+  assert.equal(p.el('greeting').textContent, 'Connected');
+  assert.equal(p.buttons()[1]['aria-label'], 'Wrong, 200, сыгран');
+  p.buttons()[0].click();
+  ws.receive({ type: 'result', requestId: 1, revision: 5, outcome: 'rejected', reason: 'stale_turn', message: 'Stale turn' });
+  assert.match(p.el('result').textContent, /выбора вопроса/);
+  p.switchLanguage('en');
+  assert.equal(p.el('connection').textContent, 'Connected');
+  assert.equal(p.el('result').textContent, 'Stale turn');
+  assert.equal(p.el('board')['aria-label'], 'Choose a question');
+  assert.equal(p.buttons()[1]['aria-label'], 'Wrong, 200, played');
+  assert.equal(p.el('buzz').textContent, 'BUZZ!');
+  const next = await phone({ setup });
+  assert.equal(next.document.documentElement.lang, 'en');
+  p.switchLanguage('ru');
+  assert.equal(p.el('buzz').textContent, 'ОТВЕТИТЬ!');
+  assert.equal(p.el('board')['aria-label'], 'Выберите вопрос');
+  assert.equal(p.el('greeting').textContent, 'Connected');
+  assert.equal(ws.sent.length, 2);
+});
+
+test('blocked storage still allows switching a join error and validating names in place', async () => {
+  const p = await phone({ setup(context) {
+    Object.defineProperty(context, 'localStorage', { get() { throw new Error('blocked'); } });
+    context.fetch = async () => ({ ok: false, status: 403 });
+  } });
+  assert.equal(p.el('join-error').textContent, 'Игра уже началась');
+  p.switchLanguage('en');
+  assert.equal(p.el('join-error').textContent, 'Game already started');
+  p.el('name-input').value = '  ';
+  await p.el('join-form').events.submit({ preventDefault() {} });
+  assert.equal(p.el('join-error').textContent, 'Name is required');
+  p.switchLanguage('ru');
+  assert.equal(p.el('join-error').textContent, 'Введите имя');
+});
+
+test('switching a group question keeps unsaved text and sends it unchanged exactly once', async () => {
+  const p = await phone({ language: null });
+  const ws = p.ready(undefined, groupView(5, { theme: 'Paused' }, { statusRu: 'Ваш ответ виден только вам' }));
+  assert.equal(p.el('group-status').textContent, 'Ваш ответ виден только вам');
+  assert.equal(p.el('group-theme').textContent, 'Paused');
+  const editor = p.el('final-text');
+  editor.value = 'Correct';
+  editor.events.input();
+  p.switchLanguage('en');
+  assert.equal(p.el('group-status').textContent, 'Your private answer');
+  assert.equal(editor.value, 'Correct');
+  p.advance(500);
+  assert.deepEqual(ws.sent.slice(1), [{ type: 'draft', requestId: 1, step: 'group-step', version: 1, text: 'Correct' }]);
+});
 
 function installStream(context, el) {
   const video = el('screen-stream');
@@ -840,6 +923,18 @@ async function pointPhone(view = pointView(5)) {
   }
   return { ...p, ws, img, load, pointer, tap, bounds, marker: p.el('point-marker'), submit: p.el('submit-point') };
 }
+
+test('switching language translates the loaded image and keeps the selected point', async () => {
+  const p = await pointPhone();
+  p.load(300, 300);
+  p.tap(150, 75);
+  p.switchLanguage('ru');
+  assert.equal(p.img().alt, 'Изображение к вопросу');
+  assert.equal(p.el('point-status').textContent, 'Отметьте точку');
+  p.submit.click();
+  assert.equal(p.ws.sent[1].x, 0.5);
+  assert.equal(p.ws.sent[1].y, 0.25);
+});
 
 test('tap ignores fitted margins, moves the marker, survives rotation and submits only normalized coordinates', async () => {
   const p = await pointPhone();

@@ -5,9 +5,12 @@ import androidx.compose.ui.window.MenuBar
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.ui.window.application
+import app.i18n.Language
+import app.i18n.language
 import app.session.DesktopSessionController
 import app.ui.media.VlcSupport
 import java.nio.file.Path
+import java.util.prefs.Preferences
 import kotlin.io.path.isDirectory
 
 fun main(args: Array<String>) {
@@ -24,6 +27,10 @@ fun main(args: Array<String>) {
         ?.let { if (macOS) it.resolve("lib") else it }
         ?.takeIf { it.isDirectory() }
     VlcSupport.initialize(bundledVlc)
+
+    val preferences = Preferences.userNodeForPackage(Language::class.java)
+    val savedLanguage = preferences.get("language", null)
+    language = Language.entries.firstOrNull { it.code == savedLanguage } ?: Language.Russian
 
     application {
         val scope = rememberCoroutineScope()
@@ -44,7 +51,7 @@ fun main(args: Array<String>) {
         Window(
             onCloseRequest = { displayState.isMinimized = true },
             state = displayState,
-            title = "sick - display",
+            title = language.text("sick — общий экран", "sick - display"),
         ) {
             SharedDisplayApp(
                 uiState.sharedDisplay,
@@ -55,11 +62,19 @@ fun main(args: Array<String>) {
 
         Window(
             onCloseRequest = ::exitApplication,
-            title = "sick - host",
+            title = language.text("sick — ведущий", "sick - host"),
         ) {
             MenuBar {
-                Menu("Game") {
-                    Item("Game Settings...", onClick = controller::showGameSettings)
+                Menu(language.text("Игра", "Game")) {
+                    Item("${language.gameSettings}…", onClick = controller::showGameSettings)
+                }
+                Menu("Язык / Language") {
+                    Language.entries.forEach { option ->
+                        RadioButtonItem(option.displayName, selected = language == option, onClick = {
+                            controller.changeLanguage(option)
+                            preferences.put("language", option.code)
+                        })
+                    }
                 }
             }
             HostApp(controller)

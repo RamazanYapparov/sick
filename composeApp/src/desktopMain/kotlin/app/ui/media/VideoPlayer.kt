@@ -1,5 +1,7 @@
 package app.ui.media
 
+import app.i18n.language
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -191,7 +193,7 @@ fun VideoPlayer(
     val installed = remember { InstalledFrame() }
     var totalMs by remember { mutableStateOf(0.0) }
     var currentMs by remember { mutableStateOf(0.0) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf<app.i18n.UiMessage?>(null) }
 
     val normalizedUri = remember(uri) { normalizeMediaUri(uri) }
 
@@ -289,7 +291,7 @@ fun VideoPlayer(
             }
         } catch (t: Throwable) {
             logger.error(t) { "VideoPlayer: media().play($uri) failed" }
-            errorMessage = "Could not start playback: ${t.message}"
+            errorMessage = app.i18n.UiMessage("Не удалось запустить видео", "Could not start video playback")
             onFinished()
         }
 
@@ -350,12 +352,12 @@ fun VideoPlayer(
         val err = errorMessage
         when {
             err != null -> Text(
-                text = err,
+                text = err.text,
                 color = Color.Red,
                 modifier = Modifier.align(Alignment.Center).padding(16.dp),
             )
             !hasFrame.value -> Text(
-                text = "Loading\u2026",
+                text = language.text("Загрузка…", "Loading…"),
                 color = Color.White,
                 modifier = Modifier.align(Alignment.Center),
             )

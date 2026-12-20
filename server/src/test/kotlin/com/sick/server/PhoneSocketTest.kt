@@ -152,6 +152,7 @@ class PhoneSocketTest {
                 val observer = first.latest()
                 checkHidden(observer)
                 assertEquals("Bob is answering", observer["status"].asText())
+                assertEquals("Отвечает Bob", observer["statusRu"].asText())
                 assertEquals("rejected", first.command("buzz", 7)["outcome"].asText())
                 val fields = mapOf("questionId" to phoneQuestionIds.first(),
                     "attemptId" to answer["choice"]["attemptId"].asText(), "optionId" to 1)
@@ -220,6 +221,7 @@ class PhoneSocketTest {
             assertEquals("ShowingAnswer", view["phase"].asText())
             assertEquals("correct", view["choice"]["verdict"].asText())
             assertEquals("Correct", view["status"].asText())
+            assertEquals("Верно", view["statusRu"].asText())
             assertEquals(100, view["player"]["score"].asInt())
             assertNull(phoneView(engine.snapshot(), bob)!!.choice)
             close()

@@ -1,5 +1,7 @@
 package app.ui.components
 
+import app.i18n.language
+
 import app.ui.theme.Palette
 import app.state.BoardView
 import androidx.compose.foundation.layout.Arrangement
@@ -38,7 +40,8 @@ internal fun QuestionBoard(
                     contentColor = Color.White,
                 ),
             ) {
-                Text(if (board.showCompleted) "Hide completed" else "Show completed")
+                Text(if (board.showCompleted) language.text("Скрыть сыгранные темы", "Hide completed")
+                    else language.text("Показать сыгранные темы", "Show completed"))
             }
         }
         board.themes.forEach { theme ->

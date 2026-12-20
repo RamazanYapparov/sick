@@ -1,5 +1,7 @@
 package app.session
 
+import app.i18n.Language
+import com.sick.state.GamePhase
 import kotlinx.coroutines.test.runTest
 import java.awt.EventQueue
 import java.net.ServerSocket
@@ -28,7 +30,7 @@ class StartupPackTest {
                     val controller = DesktopSessionController(backgroundScope, port, history, arrayOf(*args))
                     try {
                         controller.check()
-                        assertEquals("Lobby", controller.uiState.host.phaseName)
+                        assertEquals(GamePhase.Lobby, controller.uiState.host.phase)
                         assertTrue(controller.uiState.session.packHistory.isEmpty())
                     } finally {
                         controller.dispose()
@@ -41,6 +43,19 @@ class StartupPackTest {
             }
             launch(pack.toString()) {
                 assertEquals(pack.toString(), uiState.session.loadedPackPath)
+                assertEquals("Текущий вопрос", uiState.host.panelTitle)
+                assertEquals("Раунд 1 / 1", uiState.sharedDisplay.header)
+                assertEquals("Загружен пакет: Friday", uiState.session.infoMessage?.text)
+                try {
+                    changeLanguage(Language.English)
+                    assertEquals("Current Question", uiState.host.panelTitle)
+                    assertEquals("Round 1 / 1", uiState.sharedDisplay.header)
+                    assertEquals("Loaded pack: Friday", uiState.session.infoMessage?.text)
+                    assertEquals("Friday", uiState.host.packName)
+                } finally {
+                    changeLanguage(Language.Russian)
+                }
+                assertEquals("Раунд 1 / 1", uiState.sharedDisplay.header)
                 assertEquals("Friday", uiState.host.packName)
                 assertNull(uiState.session.errorMessage)
             }

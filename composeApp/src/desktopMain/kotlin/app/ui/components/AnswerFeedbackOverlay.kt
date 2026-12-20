@@ -1,5 +1,7 @@
 package app.ui.components
 
+import app.i18n.language
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -57,9 +59,9 @@ internal fun AnswerFeedbackOverlay(feedback: AnswerFeedback) {
     val accent = if (feedback.verdict == Verdict.Correct) Palette.PlayerAnsweringText else Palette.TimerColor
     val ink = Palette.ThemeBackground
     val (icon, label) = when (feedback.verdict) {
-        Verdict.Correct -> Icons.Default.CheckCircle to "Correct"
-        Verdict.Wrong -> Icons.Default.Cancel to "Wrong"
-        Verdict.TimedOut -> Icons.Default.TimerOff to "Time’s up"
+        Verdict.Correct -> Icons.Default.CheckCircle to language.correct
+        Verdict.Wrong -> Icons.Default.Cancel to language.wrong
+        Verdict.TimedOut -> Icons.Default.TimerOff to language.text("Время вышло", "Time’s up")
     }
     val background = MaterialTheme.colors.background
     val badgeHeight = sizes.gap * 3

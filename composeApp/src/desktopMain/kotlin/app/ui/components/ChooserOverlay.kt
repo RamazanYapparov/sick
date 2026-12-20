@@ -1,5 +1,7 @@
 package app.ui.components
 
+import app.i18n.language
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -70,7 +72,7 @@ internal fun ChooserOverlay(name: String) {
                 val line = Modifier.weight(1f).height(1.dp)
                 Spacer(line.background(Brush.horizontalGradient(listOf(Color.Transparent, Palette.AccentGold))))
                 Text(
-                    "CHOOSER",
+                    language.text("ВЫБИРАЕТ ВОПРОС", "CHOOSER"),
                     color = Palette.ThemeOnBackground,
                     fontWeight = FontWeight.Bold,
                     fontSize = (nameSize.value * 0.16f).sp,

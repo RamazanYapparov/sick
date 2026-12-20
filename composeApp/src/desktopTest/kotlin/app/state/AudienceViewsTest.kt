@@ -169,7 +169,7 @@ class AudienceViewsTest {
         assertEquals(HostControls.GameOver, over.host.controls)
         assertEquals(end.sharedDisplay, over.sharedDisplay)
         assertEquals(results, over.host.panel)
-        assertEquals("Final Standings", over.host.panelTitle)
+        assertEquals("Итоги игры", over.host.panelTitle)
         assertEquals(over.host.panelTitle, over.sharedDisplay.header)
     }
 
@@ -323,7 +323,7 @@ class AudienceViewsTest {
 
         val host = table.views().host
         assertEquals(listOf(image("first").toDisplayItem(), image("second").toDisplayItem()), host.answerImages)
-        assertEquals("Right: yes", host.answerSummary?.first())
+        assertEquals("Верно: yes", host.answerSummary?.first())
         assertNull(table.playback.view.media)
     }
 
@@ -477,54 +477,54 @@ class AudienceViewsTest {
         val alice = table.players.first()
         table.checkProgress(1, 3)
         assertEquals(listOf("P0", "P1"), table.controls.actions.filter { it.event is PickRemover }.map { it.label })
-        assertTrue(table.controls.prompt.contains("selects a theme"))
+        assertTrue(table.controls.prompt.contains("выбирает тему"))
         assertTrue(table.controls.actions.none { it.event is SkipFinalQuestion })
         table.act("P0")
-        table.panels.forEach { assertEquals("P0 selects a theme", assertIs<Panel.FinalSetup>(it).heading) }
-        assertTrue(table.controls.prompt.contains("Select a theme for P0"))
+        table.panels.forEach { assertEquals("P0 выбирает тему", assertIs<Panel.FinalSetup>(it).heading) }
+        assertTrue(table.controls.prompt.contains("Выберите тему за игрока P0"))
         table.act("2. Second")
 
         table.checkProgress(1, 3)
         table.panels.forEach { assertEquals(listOf("Second"), assertIs<Panel.FinalSetup>(it).themes) }
         assertNull(table.views().host.answerSummary)
         table.go(ConfirmStake(table.finalStep, alice, 100))
-        assertEquals("Stakes · 1 / 2 ready", table.controls.prompt)
+        assertEquals("Ставки · Готовы: 1 / 2", table.controls.prompt)
         table.checkRoles(QuestionRole.Ready, null, null)
-        table.act("Close betting")
+        table.act("Завершить приём ставок")
         table.checkProgress(1, 3)
         table.panels.forEach { assertEquals("Second", assertIs<Panel.Question>(it).theme) }
         table.go(WriteFinalAnswer(table.finalStep, alice, 1, "Private text", submit = true))
         assertFalse(table.views().toString().contains("Private text"))
-        assertEquals("Answers · 1 / 2 ready", table.controls.prompt)
+        assertEquals("Ответы · Готовы: 1 / 2", table.controls.prompt)
         table.checkRoles(QuestionRole.Ready, null, null)
 
-        table.act("Close answers")
+        table.act("Завершить приём ответов")
         table.checkProgress(1, 3)
         table.panels.forEach { assertEquals(Panel.FinalReview("P0", "Private text", null, null), it) }
         assertTrue(table.controls.actions.none { it.event is SkipFinal || it.event is SkipFinalQuestion })
         table.go(checkNotNull(table.controls.judgment).reject())
-        table.act("Next player")
-        table.panels.forEach { assertEquals(Panel.FinalReview("P1", "No answer", 1, -1), it) }
-        table.act("Show correct answer")
+        table.act("Следующий игрок")
+        table.panels.forEach { assertEquals(Panel.FinalReview("P1", "Нет ответа", 1, -1), it) }
+        table.act("Показать правильный ответ")
         table.checkProgress(1, 3)
         table.panels.forEach { assertIs<Panel.Answer>(it) }
-        table.act("Continue")
+        table.act("Продолжить")
 
         table.checkProgress(2, 3)
         val remaining = listOf("1. First", "3. Third")
         table.panels.forEach {
             val setup = assertIs<Panel.FinalSetup>(it)
-            assertEquals("P1 selects a theme", setup.heading)
+            assertEquals("P1 выбирает тему", setup.heading)
             assertEquals(remaining, setup.themes)
         }
         assertEquals(remaining, table.controls.actions.filter { it.event is HostSelectFinalTheme }.map { it.label })
         table.act("3. Third")
-        assertEquals("Stakes · 0 / 1 ready", table.controls.prompt)
-        table.act("Pause")
-        table.act("Skip Question")
+        assertEquals("Ставки · Готовы: 0 / 1", table.controls.prompt)
+        table.act("Пауза")
+        table.act("Пропустить вопрос")
         table.checkProgress(3, 3)
         table.panels.forEach { assertEquals(listOf("First"), assertIs<Panel.FinalSetup>(it).themes) }
-        table.act("Close betting")
+        table.act("Завершить приём ставок")
         table.go(WriteFinalAnswer(table.finalStep, table.players[1], 1, "Only answer", submit = true))
         assertEquals("P1 · 1 / 1", table.controls.prompt)
         table.panels.forEach { assertEquals("Only answer", assertIs<Panel.FinalReview>(it).answer) }
@@ -537,8 +537,8 @@ class AudienceViewsTest {
             val table = finalTable(settings, listOf(0), "First", "Second")
             table.act("1. First")
             table.checkProgress(1, 2)
-            table.act("Pause")
-            table.act("Skip Question")
+            table.act("Пауза")
+            table.act("Пропустить вопрос")
             table.checkProgress(2, 2)
             table.panels.forEach {
                 if (announcement == 0) {
@@ -547,8 +547,8 @@ class AudienceViewsTest {
                     assertEquals(listOf("Second"), assertIs<Panel.FinalSetup>(it).themes)
                 }
             }
-            table.act("Pause")
-            table.act("Skip Final")
+            table.act("Пауза")
+            table.act("Пропустить финал")
             table.panels.forEach { assertIs<Panel.FinalStandings>(it) }
         }
     }
@@ -556,12 +556,12 @@ class AudienceViewsTest {
     @Test
     fun `classic final still removes themes and can only skip the entire final`() {
         val table = finalTable(GameSettings(), listOf(10), "First", "Last")
-        table.panels.forEach { assertEquals("P0 removes a theme", assertIs<Panel.FinalSetup>(it).heading) }
+        table.panels.forEach { assertEquals("P0 исключает тему", assertIs<Panel.FinalSetup>(it).heading) }
         assertIs<HostRemoveTheme>(table.controls.actions.single { it.label == "1. First" }.event)
         table.act("1. First")
         table.panels.forEach { assertEquals(listOf("Last"), assertIs<Panel.FinalSetup>(it).themes) }
         assertTrue(table.controls.actions.none { it.event is SkipFinalQuestion })
-        table.act("Skip Final")
+        table.act("Пропустить финал")
         table.panels.forEach { assertIs<Panel.FinalStandings>(it) }
     }
 
@@ -581,7 +581,7 @@ class AudienceViewsTest {
     private fun Table.act(label: String) = go(controls.actions.single { it.label == label }.event)
 
     private fun Table.checkProgress(number: Int, total: Int) {
-        val expected = "Final · Question $number of $total"
+        val expected = "Финал · Вопрос $number из $total"
         val views = views()
         assertEquals(expected, views.host.panelTitle)
         assertEquals(expected, views.sharedDisplay.header)

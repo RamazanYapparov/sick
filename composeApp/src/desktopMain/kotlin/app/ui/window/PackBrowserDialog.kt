@@ -2,6 +2,8 @@
 
 package app.ui.window
 
+import app.i18n.Language
+import app.i18n.language
 import app.session.PackRecord
 import app.session.ScannedPackInfo
 import app.session.ScannedRoundInfo
@@ -35,7 +37,6 @@ import androidx.compose.material.Card
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
-import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
 import androidx.compose.material.Surface
 import androidx.compose.material.Text
@@ -54,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -101,7 +103,7 @@ internal fun PackBrowserDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "Browse Local Packs",
+                                language.text("Локальные пакеты", "Browse Local Packs"),
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
@@ -122,7 +124,6 @@ internal fun PackBrowserDialog(
                                     disabledBackgroundColor = Palette.ButtonAccent.copy(alpha = 0.6f),
                                     disabledContentColor = Palette.ButtonDisabledContent,
                                 ),
-                                modifier = Modifier.height(34.dp),
                                 shape = RoundedCornerShape(8.dp),
                             ) {
                                 if (isScanning) {
@@ -135,12 +136,12 @@ internal fun PackBrowserDialog(
                                 } else {
                                     Icon(
                                         Icons.Default.Refresh,
-                                        contentDescription = "Refresh",
+                                        contentDescription = null,
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Spacer(Modifier.width(4.dp))
                                 }
-                                Text("Refresh", fontSize = 13.sp)
+                                Text(language.text("Обновить", "Refresh"), fontSize = 13.sp)
                             }
                             Button(
                                 onClick = onBrowseFiles,
@@ -148,16 +149,15 @@ internal fun PackBrowserDialog(
                                     backgroundColor = Palette.ButtonAccent,
                                     contentColor = Color.White,
                                 ),
-                                modifier = Modifier.height(34.dp),
                                 shape = RoundedCornerShape(8.dp),
                             ) {
                                 Icon(
                                     Icons.Default.FolderOpen,
-                                    contentDescription = "Browse Files",
+                                    contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text("Browse Files...", fontSize = 13.sp)
+                                Text(language.text("Открыть файл…", "Browse Files..."), fontSize = 13.sp)
                             }
                             IconButton(
                                 onClick = onDismiss,
@@ -165,7 +165,7 @@ internal fun PackBrowserDialog(
                             ) {
                                 Icon(
                                     Icons.Default.Close,
-                                    contentDescription = "Close",
+                                    contentDescription = language.text("Закрыть", "Close"),
                                     tint = Color.White,
                                 )
                             }
@@ -179,16 +179,20 @@ internal fun PackBrowserDialog(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                "No packs found",
+                                language.text("Пакеты не найдены", "No packs found"),
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Palette.ThemeOnSurface.copy(alpha = 0.7f),
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "Place .siq files in ~/Downloads or use Browse Files to locate one.",
+                                language.text(
+                                    "Поместите файлы .siq в ~/Downloads или нажмите «Открыть файл…».",
+                                    "Place .siq files in ~/Downloads or use Browse Files to locate one.",
+                                ),
+                                textAlign = TextAlign.Center,
                                 fontSize = 13.sp,
                                 color = Palette.ThemeOnSurface.copy(alpha = 0.5f),
                             )
@@ -238,13 +242,20 @@ private fun PackRow(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete ${pack.path.fileName}?") },
-            text = { Text("There is no Recycle Bin here: the file is deleted permanently.") },
+            title = {
+                Text(if (language == Language.Russian) "Удалить файл «${pack.path.fileName}»?" else "Delete ${pack.path.fileName}?")
+            },
+            text = {
+                Text(language.text(
+                    "Корзина недоступна. Файл будет удалён безвозвратно.",
+                    "There is no Recycle Bin here: the file is deleted permanently.",
+                ))
+            },
             confirmButton = {
-                Button(onClick = { confirmDelete = false; onDelete() }) { Text("Delete") }
+                Button(onClick = { confirmDelete = false; onDelete() }) { Text(language.text("Удалить", "Delete")) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
+                TextButton(onClick = { confirmDelete = false }) { Text(language.text("Отмена", "Cancel")) }
             },
         )
     }
@@ -274,22 +285,31 @@ private fun PackRow(
                     )
                     if (pack.author.isNotBlank()) {
                         Text(
-                            "by ${pack.author}",
+                            if (language == Language.Russian) "Автор: ${pack.author}" else "by ${pack.author}",
                             fontSize = 12.sp,
                             color = Palette.SecondaryText,
                         )
                     }
+                    val questions = remember(pack.rounds) {
+                        pack.rounds.sumOf { r -> r.themes.sumOf { t -> t.questions.size } }
+                    }
                     Text(
-                        "${pack.rounds.size} round(s), ${pack.rounds.sumOf { r -> r.themes.sumOf { t -> t.questions.size } }} questions",
+                        if (language == Language.Russian) "Раундов: ${pack.rounds.size} · Вопросов: $questions"
+                        else "${pack.rounds.size} round(s), $questions questions",
                         fontSize = 11.sp,
                         color = Palette.SecondaryText,
                     )
                     Text(
-                        listOfNotNull(
-                            "Downloaded ${formatDate(pack.lastModified)}",
-                            record?.let { "Played ${formatDate(it.lastPlayedAt)}" } ?: "Not played",
-                            "Finished".takeIf { record?.finished == true },
-                        ).joinToString(" · "),
+                        buildString {
+                            append(language.text("Загружен ", "Downloaded ")).append(formatDate(pack.lastModified))
+                            append(" · ")
+                            if (record == null) {
+                                append(language.text("Ещё не играли", "Not played"))
+                            } else {
+                                append(language.text("Последняя игра: ", "Played ")).append(formatDate(record.lastPlayedAt))
+                                if (record.finished) append(language.text(" · Сыгран до конца", " · Finished"))
+                            }
+                        },
                         fontSize = 11.sp,
                         color = Palette.SecondaryText,
                     )
@@ -300,9 +320,11 @@ private fun PackRow(
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = Palette.AccentBlue,
                         ),
-                        modifier = Modifier.height(34.dp),
                     ) {
-                        Text(if (peekExpanded) "Hide" else "Peek", fontSize = 13.sp)
+                        Text(
+                            if (peekExpanded) language.text("Скрыть", "Hide") else language.text("Показать темы", "Peek"),
+                            fontSize = 13.sp,
+                        )
                     }
                     Button(
                         onClick = onChoose,
@@ -310,9 +332,8 @@ private fun PackRow(
                             backgroundColor = Palette.AccentBlue,
                             contentColor = Color.White,
                         ),
-                        modifier = Modifier.height(34.dp),
                     ) {
-                        Text("Choose", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(language.text("Выбрать", "Choose"), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                     IconButton(
                         onClick = { if (canMoveToTrash) onDelete() else confirmDelete = true },
@@ -321,7 +342,8 @@ private fun PackRow(
                     ) {
                         Icon(
                             Icons.Default.Delete,
-                            contentDescription = if (canMoveToTrash) "Move to Recycle Bin" else "Delete permanently",
+                            contentDescription = if (canMoveToTrash) language.text("Переместить в корзину", "Move to Recycle Bin")
+                                else language.text("Удалить безвозвратно", "Delete permanently"),
                             tint = Palette.SecondaryText,
                         )
                     }
@@ -419,8 +441,8 @@ private fun QuestionPriceChip(price: Int) {
 
 @Composable
 private fun RoundTypeBadge(type: String) {
-    val final = type.lowercase() in setOf("final", "themelist")
-    val label = if (final) "Final" else "Simple"
+    val final = type.equals("final", ignoreCase = true) || type.equals("themelist", ignoreCase = true)
+    val label = if (final) language.text("Финал", "Final") else language.text("Обычный", "Simple")
     val textColor = if (final) Palette.FinalBadge else Palette.AccentBlue
     val bgColor = textColor.copy(alpha = if (final) 0.2f else 0.15f)
     Box(

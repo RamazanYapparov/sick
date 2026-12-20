@@ -51,7 +51,24 @@ data class PhoneView(
     val status: String, val paused: Boolean, val actions: PhoneActions, val board: PhoneBoard?,
     val auction: PhoneAuction?, val finalRound: PhoneFinal?, val choice: PhoneChoice?, val point: PhonePoint?,
     val directQuestion: PhoneDirect?, val secretQuestion: PhoneSecret?, val groupQuestion: PhoneGroup?,
+    // Keep the v1 English status intact. Phones can change language without reconnecting or losing drafts.
+    val statusRu: String = status,
 )
+
+private class Status(val ru: String, val en: String)
+private val correct = Status("Верно", "Correct")
+private val wrong = Status("Неверно", "Wrong")
+private val submitted = Status("Ответ отправлен", "Answer submitted")
+private val lockedAnswer = Status("Ответ зафиксирован", "Answer locked")
+private val privateAnswer = Status("Ваш ответ виден только вам", "Your private answer")
+private val reviewing = Status("Ведущий проверяет ответы", "The host is reviewing answers")
+private val sharedAnswer = Status("Верный ответ на общем экране", "Correct answer on the Shared Display")
+private val shown = Status("Ответ показан", "Answer shown")
+private val chooseStake = Status("Выберите ставку", "Choose your stake")
+private val confirmedStake = Status("Ставка подтверждена", "Stake confirmed")
+private val answering = Status("Вы отвечаете", "You are answering")
+private fun answeringPlayer(name: String?) =
+    Status("Отвечает ${name ?: "другой игрок"}", "${name ?: "Another player"} is answering")
 
 /** Audience boundary: no question text, answer keys, media, paths, or Pack objects cross it. */
 fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
@@ -78,56 +95,68 @@ fun phoneView(snapshot: EngineSnapshot, playerId: UUID): PhoneView? {
         else -> "player"
     }
     val editing = (final?.draft != null || group?.draft != null) && !state.isTimerPaused
+    val chooser = state.activePlayerId?.let(state::findPlayer)?.name
     val status = when {
-        observing -> if (state.isTimerPaused) "You're observing the final · Paused" else "You're observing the final"
-        state.isTimerPaused -> "Paused"
-        phase == GamePhase.SecretAssignment -> if (secret?.step != null) "Assign the Secret" else "${secret?.actor} is assigning the Secret"
-        phase == GamePhase.SecretPrice -> if (secret?.step != null) "Choose the Secret price" else "${secret?.actor} is choosing the Secret price"
-        phase == GamePhase.ShowingSecretAward -> "${secret?.recipient} receives ${secret?.price}"
-        auction?.stage == AuctionStage.TIE -> "The host is choosing the next bidder"
-        auction?.stage == AuctionStage.BIDDING -> if (bidding) "Your turn to bid" else "${auction.bidder} is bidding"
-        auction?.stage == AuctionStage.WINNER -> "Auction won"
-        point != null -> if (point.locked) "Answer submitted" else "Mark a spot"
-        choice?.verdict == "correct" -> "Correct"
-        choice?.verdict == "wrong" -> "Wrong"
-        choice != null -> if (choice.locked) "Answer submitted" else "Choose one answer"
-        phase == GamePhase.RevealingDirectQuestion -> "Get ready · ${direct?.player} is answering"
-        phase == GamePhase.DirectAnswering -> if (state.directQuestion?.playerId == playerId) "You are answering" else "${direct?.player} is answering"
-        phase == GamePhase.ShowingDirectResult -> "Answer shown"
-        phase == GamePhase.GroupBetting -> if (group?.confirmed == true) "Stake confirmed" else "Choose your stake"
-        phase == GamePhase.RevealingGroupQuestion -> "Get ready for the group question"
-        phase == GamePhase.GroupAnswering -> if (group?.locked == true) "Answer locked" else if (group?.kind == GroupKind.FirstCorrect) "Submit to enter the race" else "Your private answer"
-        phase == GamePhase.GroupReview -> "The host is reviewing answers"
-        phase == GamePhase.ShowingGroupAnswer -> "Correct answer on the Shared Display"
-        phase == GamePhase.ShowingRejectedOption -> "Waiting for the next Buzz Window"
-        phase == GamePhase.FinalThemeElimination -> if (state.settings.playAllThemes) {
-            if (themeTurn) "Choose a theme" else "Waiting for theme selection"
-        } else {
-            if (themeTurn) "Remove a theme" else "Waiting for theme removal"
+        observing -> if (state.isTimerPaused) Status("Вы наблюдаете за финалом · Пауза", "You're observing the final · Paused")
+            else Status("Вы наблюдаете за финалом", "You're observing the final")
+        state.isTimerPaused -> Status("Пауза", "Paused")
+        phase == GamePhase.SecretAssignment -> if (secret?.step != null)
+            Status("Кому передать «Кота в мешке»?", "Assign the Secret")
+            else Status("${secret?.actor} выбирает, кому передать «Кота в мешке»", "${secret?.actor} is assigning the Secret")
+        phase == GamePhase.SecretPrice -> if (secret?.step != null)
+            Status("Выберите цену «Кота в мешке»", "Choose the Secret price")
+            else Status("${secret?.actor} выбирает цену «Кота в мешке»", "${secret?.actor} is choosing the Secret price")
+        phase == GamePhase.ShowingSecretAward -> Status("${secret?.recipient} получает ${secret?.price}", "${secret?.recipient} receives ${secret?.price}")
+        auction?.stage == AuctionStage.TIE -> Status("Ведущий выбирает, кто сделает следующую ставку", "The host is choosing the next bidder")
+        auction?.stage == AuctionStage.BIDDING -> if (bidding) Status("Ваша очередь делать ставку", "Your turn to bid")
+            else Status("Ставку делает ${auction.bidder}", "${auction.bidder} is bidding")
+        auction?.stage == AuctionStage.WINNER -> Status("Аукцион выигран", "Auction won")
+        point != null -> if (point.locked) submitted else Status("Отметьте точку", "Mark a spot")
+        choice?.verdict == "correct" -> correct
+        choice?.verdict == "wrong" -> wrong
+        choice != null -> if (choice.locked) submitted else Status("Выберите один ответ", "Choose one answer")
+        phase == GamePhase.RevealingDirectQuestion -> Status("Приготовьтесь · Отвечает ${direct?.player}", "Get ready · ${direct?.player} is answering")
+        phase == GamePhase.DirectAnswering -> if (state.directQuestion?.playerId == playerId) answering else answeringPlayer(direct?.player)
+        phase == GamePhase.ShowingDirectResult -> shown
+        phase == GamePhase.GroupBetting -> if (group?.confirmed == true) confirmedStake else chooseStake
+        phase == GamePhase.RevealingGroupQuestion -> Status("Приготовьтесь к вопросу для всех", "Get ready for the group question")
+        phase == GamePhase.GroupAnswering -> when {
+            group?.locked == true -> lockedAnswer
+            group?.kind == GroupKind.FirstCorrect -> Status("Отправьте ответ, чтобы участвовать в гонке", "Submit to enter the race")
+            else -> privateAnswer
         }
-        phase == GamePhase.FinalBetting -> if (final!!.confirmed) "Stake confirmed" else "Choose your stake"
-        phase == GamePhase.RevealingFinalQuestion -> "Get ready for the final question"
-        phase == GamePhase.FinalAnswering -> if (final!!.locked) "Answer locked" else "Your private answer"
+        phase == GamePhase.GroupReview -> reviewing
+        phase == GamePhase.ShowingGroupAnswer -> sharedAnswer
+        phase == GamePhase.ShowingRejectedOption -> Status("Ждём, когда снова можно будет нажать кнопку", "Waiting for the next Buzz Window")
+        phase == GamePhase.FinalThemeElimination -> if (state.settings.playAllThemes) {
+            if (themeTurn) Status("Выберите тему", "Choose a theme") else Status("Ждём выбора темы", "Waiting for theme selection")
+        } else {
+            if (themeTurn) Status("Уберите тему", "Remove a theme") else Status("Ждём удаления темы", "Waiting for theme removal")
+        }
+        phase == GamePhase.FinalBetting -> if (final!!.confirmed) confirmedStake else chooseStake
+        phase == GamePhase.RevealingFinalQuestion -> Status("Приготовьтесь к вопросу финала", "Get ready for the final question")
+        phase == GamePhase.FinalAnswering -> if (final!!.locked) lockedAnswer else privateAnswer
         phase == GamePhase.FinalReview -> state.reviewStatus(playerId)
-        phase == GamePhase.ShowingFinalAnswer -> "Correct answer on the Shared Display"
-        phase == GamePhase.Lobby -> "Waiting for the host to start"
-        phase == GamePhase.ChoosingPlayer -> "The host is naming the Chooser"
-        phase == GamePhase.ChoosingQuestion -> if (choosing) "Choose a question" else "${state.activePlayerId?.let(state::findPlayer)?.name ?: "The Chooser"} is choosing"
-        phase == GamePhase.RevealingQuestion -> "Get ready"
-        phase == GamePhase.ShowingAnswer -> "Answer shown"
-        phase == GamePhase.RoundEnd -> "Round ended"
-        phase == GamePhase.GameOver -> "Game over"
-        playerId == state.answeringPlayerId -> "You are answering"
-        playerId in state.failedBuzzPlayerIds -> "Your answer was not accepted; wait for the next question"
-        playerId in state.skipVotePlayerIds -> "You skipped this question"
-        state.buzzes.any { it.playerId == playerId } -> "Late Buzz recorded"
-        phase == GamePhase.PlayerAnswering -> "${state.answeringPlayerId?.let(state::findPlayer)?.name ?: "Another player"} is answering"
-        else -> "Buzz to answer"
+        phase == GamePhase.ShowingFinalAnswer -> sharedAnswer
+        phase == GamePhase.Lobby -> Status("Ждём, когда ведущий начнёт игру", "Waiting for the host to start")
+        phase == GamePhase.ChoosingPlayer -> Status("Ведущий решает, кто выберет вопрос", "The host is naming the Chooser")
+        phase == GamePhase.ChoosingQuestion -> if (choosing) Status("Выберите вопрос", "Choose a question")
+            else Status("Вопрос выбирает ${chooser ?: "выбирающий"}", "${chooser ?: "The Chooser"} is choosing")
+        phase == GamePhase.RevealingQuestion -> Status("Приготовьтесь", "Get ready")
+        phase == GamePhase.ShowingAnswer -> shown
+        phase == GamePhase.RoundEnd -> Status("Раунд завершён", "Round ended")
+        phase == GamePhase.GameOver -> Status("Игра окончена", "Game over")
+        playerId == state.answeringPlayerId -> answering
+        playerId in state.failedBuzzPlayerIds -> Status("Ответ не принят. Дождитесь следующего вопроса", "Your answer was not accepted; wait for the next question")
+        playerId in state.skipVotePlayerIds -> Status("Вы пропустили вопрос", "You skipped this question")
+        state.buzzes.any { it.playerId == playerId } -> Status("Позднее нажатие учтено", "Late Buzz recorded")
+        phase == GamePhase.PlayerAnswering -> answeringPlayer(state.answeringPlayerId?.let(state::findPlayer)?.name)
+        else -> Status("Нажмите кнопку, чтобы ответить", "Buzz to answer")
     }
     return PhoneView(
         revision = state.revision, phase = phase.name, round = state.currentRound?.name,
-        chooser = state.activePlayerId?.let(state::findPlayer)?.name,
-        player = PhonePlayer(player.id.toString(), player.name, player.score, role), status = status, paused = state.isTimerPaused,
+        chooser = chooser, status = status.en, statusRu = status.ru, paused = state.isTimerPaused,
+        player = PhonePlayer(player.id.toString(), player.name, player.score, role),
         actions = PhoneActions(
             buzz = duringQuestion && !state.isTimerPaused && state.canBuzz(playerId),
             skip = duringQuestion && phase == GamePhase.ShowingQuestion && !state.isTimerPaused &&
@@ -194,12 +223,12 @@ private fun GameState.secretView(phase: GamePhase, id: UUID): PhoneSecret? {
     )
 }
 
-private fun GameState.reviewStatus(id: UUID): String {
+private fun GameState.reviewStatus(id: UUID): Status {
     val final = checkNotNull(finalRound)
     if (currentQuestion?.answer is Answer.Select && final.stage == ReviewStage.Outcome && final.reviewing == id) {
-        return if (checkNotNull(final.scoreChange) > 0) "Correct" else "Wrong"
+        return if (checkNotNull(final.scoreChange) > 0) correct else wrong
     }
-    return "The host is reviewing answers"
+    return reviewing
 }
 
 internal fun GameState.pointView(phase: GamePhase, id: UUID): PhonePoint? {

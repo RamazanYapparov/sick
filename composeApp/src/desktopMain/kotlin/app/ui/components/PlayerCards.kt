@@ -1,5 +1,7 @@
 package app.ui.components
 
+import app.i18n.language
+
 import app.state.PlayerView
 import app.state.QuestionRole
 import app.state.formatReactionTime
@@ -59,7 +61,7 @@ internal fun PlayerCards(players: List<PlayerView>) {
                         textAlign = TextAlign.Center,
                     )
                     Text("${player.score}", fontSize = 16.sp, color = scoreColor, fontWeight = FontWeight.Bold)
-                    if (player.role == QuestionRole.Ready) Text("Ready", color = Palette.PlayerAnsweringText, fontWeight = FontWeight.Bold)
+                    if (player.role == QuestionRole.Ready) Text(language.ready, color = Palette.PlayerAnsweringText, fontWeight = FontWeight.Bold)
                     player.reactionMillis?.let { millis ->
                         Text(formatReactionTime(millis), fontSize = 13.sp, color = nameColor)
                     }

@@ -1,5 +1,7 @@
 package app.ui.window
 
+import app.i18n.language
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -78,7 +80,7 @@ internal fun FinalReviewPanel(panel: Panel.FinalReview) = FinalCard {
     panel.stake?.let { Text("${panel.baseLabel}  $it", color = Palette.InfoText, fontSize = sizes.title) }
     panel.scoreChange?.let { delta ->
         val correct = delta > 0
-        val label = panel.outcomeLabel ?: if (correct) "Correct" else "Wrong"
+        val label = panel.outcomeLabel ?: if (correct) language.correct else language.wrong
         val signedDelta = if (delta >= 0) "+$delta" else delta.toString()
         Text(
             "$label  $signedDelta",

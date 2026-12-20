@@ -1,7 +1,7 @@
 'use strict';
 
 // Only the marker is stored in image coordinates. The viewport can change at any time.
-function createPointEditor(submit) {
+function createPointEditor(submit, text) {
   const el = id => document.getElementById(id);
   const stage = el('point-stage'), layer = el('point-layer'), marker = el('point-marker');
   const send = el('submit-point'), retry = el('point-retry'), zoom = el('point-zoom');
@@ -101,7 +101,6 @@ function createPointEditor(submit) {
 
   function load() {
     const img = image = document.createElement('img');
-    img.alt = 'Question image';
     img.draggable = false;
     img.addEventListener('load', () => {
       if (img !== image) return;
@@ -143,12 +142,15 @@ function createPointEditor(submit) {
     retry.hidden = !failed;
     retry.disabled = paused;
     for (const button of zoom.querySelectorAll('button')) button.disabled = !enabled;
-    el('point-status').textContent = pending ? 'Submitting…' : paused ? 'Paused' :
-      failed ? 'Image unavailable' : loaded ? 'Mark a spot' : 'Loading image…';
+    image.alt = text('Изображение к вопросу', 'Question image');
+    el('point-status').textContent = pending ? text('Отправка…', 'Submitting…') : paused ? text('Пауза', 'Paused') :
+      failed ? text('Изображение недоступно', 'Image unavailable') :
+      loaded ? text('Отметьте точку', 'Mark a spot') : text('Загрузка изображения…', 'Loading image…');
     el('point-help').textContent = failed ? (final ?
-      'The timer keeps running. Retry and submit before time runs out.' :
-      'Try again or describe the spot aloud.') :
-      loaded ? 'Tap to place or move. Pinch to zoom and drag to pan. Only submitted points count.' : '';
+      text('Время идёт. Повторите загрузку и успейте отправить ответ.', 'The timer keeps running. Retry and submit before time runs out.') :
+      text('Попробуйте ещё раз или опишите место вслух.', 'Try again or describe the spot aloud.')) :
+      loaded ? text('Коснитесь изображения, чтобы поставить или переместить точку. Меняйте масштаб двумя пальцами, перетаскивайте изображение одним. Учитываются только отправленные точки.',
+        'Tap to place or move. Pinch to zoom and drag to pan. Only submitted points count.') : '';
   }
 
   return function render(point, final, paused, pending, canSubmit) {
@@ -162,8 +164,8 @@ function createPointEditor(submit) {
       clear();
       draft = { ref: point.imageRef, submitted: true };
       stage.hidden = zoom.hidden = send.hidden = retry.hidden = true;
-      el('point-status').textContent = 'Answer submitted';
-      el('point-help').textContent = final ? 'Waiting for review' : 'Waiting for the host';
+      el('point-status').textContent = text('Ответ отправлен', 'Answer submitted');
+      el('point-help').textContent = final ? text('Ждём проверки', 'Waiting for review') : text('Ждём ведущего', 'Waiting for the host');
       return;
     }
     if (draft?.ref !== point.imageRef) {

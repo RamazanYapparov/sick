@@ -1,5 +1,7 @@
 package app.ui.window
 
+import app.i18n.language
+
 import app.state.Panel
 import app.state.Standing
 import app.state.formatReactionTime
@@ -89,14 +91,14 @@ private fun StandingsLine(row: Standing?, height: Dp, font: TextUnit, compact: B
         Row(Modifier.weight(3f).padding(horizontal = gap), verticalAlignment = Alignment.CenterVertically) {
             if (winner) {
                 Icon(
-                    Icons.Default.EmojiEvents, "Winner", tint = color,
+                    Icons.Default.EmojiEvents, language.text("Победитель", "Winner"), tint = color,
                     modifier = Modifier.padding(end = gap / 2).size(size.value.dp * 1.25f),
                 )
             }
-            FittedCardText(row?.name ?: "Player", size, color, FontWeight.Bold, Modifier.weight(1f).height(height))
+            FittedCardText(row?.name ?: language.text("Игрок", "Player"), size, color, FontWeight.Bold, Modifier.weight(1f).height(height))
         }
         FittedCardText(
-            row?.score?.toString() ?: "Score", size,
+            row?.score?.toString() ?: language.text("Счёт", "Score"), size,
             if (row != null && !winner) Palette.AccentGold else color, FontWeight.Bold,
             Modifier.weight(1.5f).height(height).padding(end = gap), TextAlign.End,
         )
@@ -124,9 +126,9 @@ private fun RowScope.Statistics(row: Standing?, font: TextUnit, height: Dp, winn
     }
 
     val stats = row?.stats
-    cell("Correct", stats?.correct?.toString())
-    cell("Wrong", stats?.wrong?.toString())
-    cell("Skips", stats?.skipVotes?.toString())
-    cell("Accuracy", stats?.accuracyPercent?.let { "$it%" }, 1.3f)
-    cell("Avg. reaction", stats?.averageReactionMillis?.let(::formatReactionTime), 1.8f)
+    cell(language.correct, stats?.correct?.toString())
+    cell(language.wrong, stats?.wrong?.toString())
+    cell(language.text("Пропуски", "Skips"), stats?.skipVotes?.toString())
+    cell(language.text("Точность", "Accuracy"), stats?.accuracyPercent?.let { "$it%" }, 1.3f)
+    cell(language.text("Ср. реакция", "Avg. reaction"), stats?.averageReactionMillis?.let(::formatReactionTime), 1.8f)
 }

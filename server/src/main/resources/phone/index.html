@@ -1,28 +1,32 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ru">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SICK Buzzer</title>
+  <title data-en="SICK Buzzer">Кнопка SICK</title>
   <link rel="stylesheet" href="/phone.css">
   <script src="/point.js" defer></script>
   <script src="/phone.js" defer></script>
 </head>
 <body>
   <main id="join-section">
+    <select id="language" aria-label="Язык" data-en-label="Language">
+      <option lang="ru" value="ru">Русский</option>
+      <option lang="en" value="en">English</option>
+    </select>
     <h1>SICK</h1>
-    <p>Enter your name to join the game.</p>
-    <form id="join-form" action="/join" method="post">
-      <label for="name-input">Your name</label>
+    <p data-en="Enter your name to join the game.">Введите имя, чтобы присоединиться к игре.</p>
+    <form id="join-form" action="/join" method="post" novalidate>
+      <label for="name-input" data-en="Your name">Ваше имя</label>
       <input id="name-input" name="name" type="text" maxlength="60" autocomplete="off" required>
-      <label class="screen-option"><input id="keep-awake" type="checkbox" checked> Keep screen on during play</label>
-      <button id="join-btn" type="submit">JOIN</button>
+      <label class="screen-option"><input id="keep-awake" type="checkbox" checked> <span data-en="Keep screen on during play">Не выключать экран во время игры</span></label>
+      <button id="join-btn" type="submit" data-en="JOIN">ВОЙТИ</button>
     </form>
     <p id="join-error" role="alert"></p>
   </main>
   <video id="screen-stream" muted playsinline disablepictureinpicture disableremoteplayback aria-hidden="true" hidden></video>
   <div id="game" hidden>
-    <header>
+    <header id="game-header">
       <div class="player">
         <span id="greeting"></span>
         <span id="score" hidden></span>
@@ -31,61 +35,61 @@
     </header>
     <p id="choosing" role="status" hidden>
       <strong id="chooser"></strong>
-      is choosing a question
+      <span data-en="is choosing a question">выбирает вопрос</span>
     </p>
     <p id="result" role="status"></p>
     <p id="final-info" role="status" hidden></p>
-    <section id="auction" aria-label="Auction" hidden>
-      <div class="auction-heading">Auction <span id="auction-clock" role="timer"></span></div>
+    <section id="auction" aria-label="Аукцион" data-en-label="Auction" hidden>
+      <div class="auction-heading"><span data-en="Auction">Аукцион</span> <span id="auction-clock" role="timer"></span></div>
       <h2 id="auction-status" role="status"></h2>
       <div id="auction-lead" hidden>
         <div id="auction-lead-label"></div>
         <strong id="auction-leader"></strong>
         <div class="auction-bid-row">
           <span id="auction-bid"></span>
-          <span id="auction-all-in" hidden>All in</span>
+          <span id="auction-all-in" data-en="All in" hidden>Ва-банк</span>
         </div>
       </div>
       <div id="bid-controls" hidden>
-        <button id="bid-minus" type="button" aria-label="Decrease bid">−</button>
-        <input id="bid-amount" type="text" inputmode="numeric" maxlength="10" autocomplete="off" aria-label="Bid amount">
-        <button id="bid-plus" type="button" aria-label="Increase bid">+</button>
-        <button id="pass" type="button">Pass</button>
-        <button id="bid-all-in" type="button">All in</button>
-        <button id="bid" type="button">Bid</button>
+        <button id="bid-minus" type="button" aria-label="Уменьшить ставку" data-en-label="Decrease bid">−</button>
+        <input id="bid-amount" type="text" inputmode="numeric" maxlength="10" autocomplete="off" aria-label="Размер ставки" data-en-label="Bid amount">
+        <button id="bid-plus" type="button" aria-label="Увеличить ставку" data-en-label="Increase bid">+</button>
+        <button id="pass" type="button" data-en="Pass">Пас</button>
+        <button id="bid-all-in" type="button" data-en="All in">Ва-банк</button>
+        <button id="bid" type="button" data-en="Bid">Ставка</button>
       </div>
     </section>
-    <section id="secret" aria-label="Secret" hidden>
-      <div class="auction-heading">Secret <span id="secret-clock" role="timer"></span></div>
+    <section id="secret" aria-label="Кот в мешке" data-en-label="Secret" hidden>
+      <div class="auction-heading"><span data-en="Secret">Кот в мешке</span> <span id="secret-clock" role="timer"></span></div>
       <h2 id="secret-status" role="status"></h2>
       <p id="secret-theme"></p>
       <p id="secret-range"></p>
       <p id="secret-result"></p>
-      <p id="secret-solo" hidden>No opponent is eligible: the Chooser receives the Secret.</p>
+      <p id="secret-solo" hidden data-en="No opponent is eligible: the Chooser receives the Secret.">Некому передать «Кота в мешке» — он достаётся выбирающему.</p>
       <div id="secret-recipients"></div>
       <div id="secret-price-controls" hidden>
-        <label for="secret-price">Price</label>
+        <label for="secret-price" data-en="Price">Цена</label>
         <div class="stake-row">
-          <button id="secret-minimum" type="button">Minimum</button>
+          <button id="secret-minimum" type="button" data-en="Minimum">Минимум</button>
           <input id="secret-price" type="text" inputmode="numeric" maxlength="10" autocomplete="off">
-          <button id="secret-maximum" type="button">Maximum</button>
+          <button id="secret-maximum" type="button" data-en="Maximum">Максимум</button>
         </div>
-        <button id="confirm-secret-price" type="button">Confirm price</button>
+        <button id="confirm-secret-price" type="button" data-en="Confirm price">Подтвердить цену</button>
       </div>
     </section>
-    <section id="direct" aria-label="Direct question" hidden>
+    <section id="direct" aria-label="Вопрос одному игроку" data-en-label="Direct question" hidden>
       <div class="auction-heading"><span id="direct-kind"></span><span id="direct-clock" role="timer"></span></div>
       <h2 id="direct-player"></h2>
       <p id="direct-award"></p>
       <p id="direct-delta"></p>
       <p id="direct-status" role="status"></p>
     </section>
-    <section id="group" aria-label="Group question" hidden>
+    <section id="group" aria-label="Вопрос для всех" data-en-label="Group question" hidden>
       <div class="auction-heading"><span id="group-kind"></span><span id="collection-clock" role="timer"></span></div>
       <h2 id="group-theme"></h2>
       <p id="group-price"></p>
       <p id="group-status" role="status"></p>
-      <p id="group-race-help" hidden>Only an explicit Submit enters the race. Saved drafts do not enter.</p>
+      <p id="group-race-help" hidden data-en="Only an explicit Submit enters the race. Saved drafts do not enter.">В гонке участвуют только отправленные ответы. Черновики не учитываются.</p>
     </section>
     <section id="final" hidden>
       <h2 id="final-status" role="status"></h2>
@@ -94,24 +98,24 @@
         <label id="stake-label" for="stake"></label>
         <div class="stake-row">
           <input id="stake" type="text" inputmode="numeric" maxlength="10" autocomplete="off">
-          <button id="all-in" type="button">All in</button>
+          <button id="all-in" type="button" data-en="All in">Ва-банк</button>
         </div>
-        <p>Confirm to lock your stake. Without confirmation your stake will be 1.</p>
-        <button id="confirm-stake" type="button">Confirm stake</button>
+        <p data-en="Confirm to lock your stake. Without confirmation your stake will be 1.">Подтвердите ставку, чтобы зафиксировать её. Без подтверждения ставка составит 1.</p>
+        <button id="confirm-stake" type="button" data-en="Confirm stake">Подтвердить ставку</button>
       </div>
       <div id="answering" hidden>
-        <label for="final-text">Type your answer.</label>
+        <label for="final-text" data-en="Type your answer.">Введите ответ.</label>
         <textarea id="final-text" rows="4" maxlength="512" autocomplete="off" spellcheck="false"></textarea>
         <p id="save-status" role="status"></p>
-        <p id="answer-help">When time runs out or the host closes answers, your last saved draft is submitted automatically. A blank draft counts as no answer.</p>
-        <button id="submit-answer" type="button">Submit and lock answer</button>
+        <p id="answer-help"></p>
+        <button id="submit-answer" type="button" data-en="Submit and lock answer">Отправить и зафиксировать ответ</button>
       </div>
     </section>
     <section id="choice" hidden>
       <h2 id="choice-status" role="status"></h2>
       <div id="choice-options" role="radiogroup" aria-labelledby="choice-status"></div>
       <p id="choice-help"></p>
-      <button id="submit-choice" type="button">Submit answer</button>
+      <button id="submit-choice" type="button" data-en="Submit answer">Отправить ответ</button>
     </section>
     <section id="point" hidden>
       <h2 id="point-status" role="status"></h2>
@@ -120,17 +124,17 @@
       </div>
       <p id="point-help"></p>
       <div id="point-zoom" hidden>
-        <button type="button" id="point-minus" aria-label="Zoom out">−</button>
-        <button type="button" id="point-fit">Fit</button>
-        <button type="button" id="point-plus" aria-label="Zoom in">+</button>
+        <button type="button" id="point-minus" aria-label="Уменьшить масштаб" data-en-label="Zoom out">−</button>
+        <button type="button" id="point-fit" data-en="Fit">Вписать</button>
+        <button type="button" id="point-plus" aria-label="Увеличить масштаб" data-en-label="Zoom in">+</button>
       </div>
-      <button type="button" id="submit-point" hidden>Submit point</button>
-      <button type="button" id="point-retry" hidden>Retry loading image</button>
+      <button type="button" id="submit-point" hidden data-en="Submit point">Отправить точку</button>
+      <button type="button" id="point-retry" hidden data-en="Retry loading image">Загрузить изображение ещё раз</button>
     </section>
-    <section id="board" aria-label="Choose a question" hidden></section>
+    <section id="board" aria-label="Выберите вопрос" data-en-label="Choose a question" hidden></section>
     <div id="question-controls" hidden>
-      <button id="skip" type="button">SKIP</button>
-      <button id="buzz" type="button">BUZZ!</button>
+      <button id="skip" type="button" data-en="SKIP">ПРОПУСТИТЬ</button>
+      <button id="buzz" type="button" data-en="BUZZ!">ОТВЕТИТЬ!</button>
     </div>
   </div>
 </body>

@@ -1,5 +1,7 @@
 package app.ui.window
 
+import app.i18n.language
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,7 +35,8 @@ internal fun AuctionPanel(panel: Panel.Auction) {
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (winner) "AUCTION WINNER" else "AUCTION · ${panel.theme}", Modifier.weight(1f),
+                    if (winner) language.text("ПОБЕДИТЕЛЬ АУКЦИОНА", "AUCTION WINNER")
+                    else "${language.text("АУКЦИОН", "AUCTION")} · ${panel.theme}", Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = Palette.AccentGold, fontSize = sizes.title, fontWeight = FontWeight.Bold,
                 )
@@ -41,18 +44,18 @@ internal fun AuctionPanel(panel: Panel.Auction) {
             }
             val headline = when (panel.stage) {
                 AuctionStage.WINNER -> checkNotNull(panel.leader)
-                AuctionStage.TIE -> "Tied scores · Host chooses next"
-                else -> "${panel.bidder} to bid"
+                AuctionStage.TIE -> language.text("Счёт равный · Ход определяет ведущий", "Tied scores · Host chooses next")
+                else -> "${panel.bidder} ${language.text("делает ставку", "to bid")}"
             }
             FittedCardText(
                 headline, sizes.timer * 1.25f, Color.White, FontWeight.Bold,
                 Modifier.weight(1f).fillMaxWidth(), textAlign = TextAlign.Center,
             )
-            val amount = if (panel.allIn) "${panel.bid} · All in" else panel.bid.toString()
+            val amount = if (panel.allIn) "${panel.bid} · ${language.allIn}" else panel.bid.toString()
             val standing = when {
-                winner -> "Winning bid · $amount"
-                panel.bid == null -> "Opening bid · ${panel.price}"
-                else -> "Leading · ${panel.leader} · $amount"
+                winner -> "${language.winningBid} · $amount"
+                panel.bid == null -> "${language.text("Начальная ставка", "Opening bid")} · ${panel.price}"
+                else -> "${language.text("Лидирует", "Leading")} · ${panel.leader} · $amount"
             }
             Text(
                 standing, fontSize = sizes.title, color = Palette.AccentGold,
@@ -74,8 +77,8 @@ internal fun AuctionPanel(panel: Panel.Auction) {
                             )
                             Text(
                                 when {
-                                    entry.amount == null -> "Pass"
-                                    entry.allIn -> "All in · ${entry.amount}"
+                                    entry.amount == null -> language.pass
+                                    entry.allIn -> "${language.allIn} · ${entry.amount}"
                                     else -> entry.amount.toString()
                                 },
                                 fontSize = sizes.body, color = Color.White, fontWeight = FontWeight.Bold,

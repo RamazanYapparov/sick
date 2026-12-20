@@ -52,13 +52,18 @@ The app starts:
 - a separate `display` window for the shared screen
 - an embedded buzzer server at `http://localhost:8080`
 
+The interface starts in Russian. In the host window, choose **Язык / Language → English**
+to switch both desktop windows. Each player can choose a language independently
+on their phone. The app and browser remember their choices. Pack content and
+player names stay in the original language.
+
 ## Basic Host Flow
 
 1. Start the app.
-2. In the host window, click `Load Pack` and choose a `.siq` file.
-3. Add players in the `Players` section.
-4. Open the buzzer page on player phones:
+2. In the host window, click `Open File...` and choose a `.siq` file.
+3. Scan the QR code on the shared display or open the buzzer page on player phones:
    `http://<host-machine-ip>:8080`
+4. Have each player enter a name and join.
 5. Click `Start Game`.
 6. In a regular round, name the Chooser from the players with the lowest score.
 7. The Chooser taps a price on their phone, or the host selects it on the board.

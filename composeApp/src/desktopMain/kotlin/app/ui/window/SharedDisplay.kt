@@ -1,5 +1,7 @@
 package app.ui.window
 
+import app.i18n.language
+
 import app.state.AudioPlaybackState
 import app.state.BoardView
 import app.state.SharedDisplayView
@@ -79,7 +81,7 @@ internal fun NoPackPanel() {
         shape = RoundedCornerShape(24.dp),
     ) {
         Box(modifier = Modifier.fillMaxSize().padding(20.dp)) {
-            Text("Load a pack to begin.", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(language.text("Загрузите пакет, чтобы начать.", "Load a pack to begin."), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
         }
     }
 }
@@ -101,7 +103,7 @@ internal fun LobbyPanel(panel: Panel.Lobby) {
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Text(
-                    text = "Pack Loaded",
+                    text = language.text("Пакет загружен", "Pack Loaded"),
                     fontSize = 16.sp,
                     color = Palette.AccentGold,
                     fontWeight = FontWeight.Bold
@@ -116,14 +118,15 @@ internal fun LobbyPanel(panel: Panel.Lobby) {
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = "Connect to Play",
+                    text = language.text("Подключайтесь к игре", "Connect to Play"),
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
 
                 Text(
-                    text = "Scan the QR code or enter the connection URL in your browser to join as a player.",
+                    text = language.text("Чтобы присоединиться к игре, отсканируйте QR-код или откройте ссылку в браузере.",
+                        "Scan the QR code or enter the connection URL in your browser to join as a player."),
                     fontSize = 16.sp,
                     color = Palette.InfoText
                 )

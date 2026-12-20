@@ -1,5 +1,6 @@
 package app.state
 
+import app.i18n.language
 import app.session.AnswerFeedback
 import app.session.MediaSlot
 import app.session.PlaybackView
@@ -34,7 +35,7 @@ data class ChooserTurn(val selectionTurn: Long, val name: String)
 
 data class HostView(
     val packName: String,
-    val phaseName: String,
+    val phase: GamePhase,
     /** The clickable board; set only while the Chooser picks a question. */
     val board: BoardView?,
     /** The answer in words, or null when no question is in play. */
@@ -66,7 +67,7 @@ sealed interface Panel {
         val stake: Int?,
         val scoreChange: Int?,
         val image: ShownItem? = null,
-        val baseLabel: String = "Stake",
+        val baseLabel: String = language.stake,
         val outcomeLabel: String? = null,
     ) : Panel
 
@@ -124,7 +125,7 @@ sealed interface Panel {
 data class BidEntry(val player: String, val amount: Int?, val allIn: Boolean)
 data class AuctionResult(
     val winner: String, val bid: Int, val delta: Int, val paused: Boolean,
-    val baseLabel: String = "Winning bid",
+    val baseLabel: String = language.winningBid,
 )
 
 /** A question or answer item as a window shows it. */
@@ -264,7 +265,7 @@ fun audienceViews(
     pointPicture: PointPicture? = null,
 ): AudienceViews {
     val hasPack = state.pack.rounds.isNotEmpty()
-    val packName = if (hasPack) state.pack.name else "No pack loaded"
+    val packName = if (hasPack) state.pack.name else language.text("не загружен", "not loaded")
     val board by lazy(LazyThreadSafetyMode.NONE) { boardView(state, showCompleted) }
     val question = state.currentQuestion
     // The host can linger on RoundEnd before confirming the end of the game.
@@ -272,7 +273,7 @@ fun audienceViews(
     val standings = if (showResults) finalStandings(state) else null
     val players = playerViews(state, showResults)
     val finalProgress = state.finalRound?.takeIf { state.settings.playAllThemes }?.let {
-        "Final · Question ${it.questionNumber} of ${it.totalQuestions}"
+        "${language.text("Финал · Вопрос", "Final · Question")} ${it.questionNumber} ${language.text("из", "of")} ${it.totalQuestions}"
     }
 
     fun panelFor(host: Boolean): Panel? = state.specialPanel(host, pointPicture) ?: state.finalPanel(host, pointPicture) ?: question?.let {
@@ -285,7 +286,8 @@ fun audienceViews(
     } else standings ?: panelFor(host = false) ?: when {
         !hasPack -> Panel.NoPack
         phase == GamePhase.Lobby -> Panel.Lobby(packName, joinUrl)
-        phase == GamePhase.RoundEnd && state.currentRound?.type == RoundType.Final -> Panel.FinalSetup("Round complete", emptyList(), null)
+        phase == GamePhase.RoundEnd && state.currentRound?.type == RoundType.Final ->
+            Panel.FinalSetup(language.text("Раунд завершён", "Round complete"), emptyList(), null)
         else -> Panel.Board(board)
     }
 
@@ -298,8 +300,7 @@ fun audienceViews(
     return AudienceViews(
         host = HostView(
             packName = packName,
-            phaseName = if (phase == GamePhase.FinalThemeElimination && state.settings.playAllThemes)
-                "FinalThemeSelection" else phase.name,
+            phase = phase,
             board = if (phase == GamePhase.ChoosingQuestion) board else null,
             answerSummary = hostAnswer?.hostSummary()?.plus(listOfNotNull(suggestion)),
             answerImages = if (hostPanel is Panel.Answer) emptyList() else {
@@ -308,11 +309,12 @@ fun audienceViews(
             },
             controls = hostControls(state, phase, playback, hasPack),
             panelTitle = finalProgress ?: when (hostPanel) {
-                is Panel.FinalStandings -> STANDINGS_TITLE
-                is Panel.Auction -> "Auction"
-                is Panel.Answer -> "Answer"
-                is Panel.FinalSetup, is Panel.FinalReview -> if (state.finalRound != null) "Final Round" else "Special Question"
-                else -> "Current Question"
+                is Panel.FinalStandings -> language.standings
+                is Panel.Auction -> language.text("Аукцион", "Auction")
+                is Panel.Answer -> language.text("Ответ", "Answer")
+                is Panel.FinalSetup, is Panel.FinalReview -> if (state.finalRound != null) language.text("Финал", "Final Round")
+                    else language.text("Особый вопрос", "Special Question")
+                else -> language.text("Текущий вопрос", "Current Question")
             },
             panel = hostPanel,
             players = players,
@@ -321,9 +323,9 @@ fun audienceViews(
         ),
         sharedDisplay = SharedDisplayView(
             header = finalProgress ?: when {
-                showResults -> STANDINGS_TITLE
-                state.currentRound != null -> "Round ${state.currentRoundIndex + 1} / ${state.pack.rounds.size}"
-                else -> "Lobby"
+                showResults -> language.standings
+                state.currentRound != null -> "${language.text("Раунд", "Round")} ${state.currentRoundIndex + 1} / ${state.pack.rounds.size}"
+                else -> language.lobby
             },
             panel = sharedDisplayPanel,
             feedback = playback.feedback,
@@ -335,7 +337,6 @@ fun audienceViews(
     )
 }
 
-private const val STANDINGS_TITLE = "Final Standings"
 private val GameState.onLastRound get() = currentRoundIndex == pack.rounds.lastIndex
 
 private fun finalStandings(state: GameState): Panel.FinalStandings {
@@ -364,7 +365,7 @@ private fun questionPanel(
 ): Panel {
     val theme = state.currentRound?.themes
         ?.firstOrNull { theme -> theme.questions.any { it.id == question.id } }
-        ?.name ?: "Question"
+        ?.name ?: language.text("Вопрос", "Question")
     val items = playback.items
     return when (phase) {
         GamePhase.RevealingQuestion -> Panel.Revealing(theme, question.price)
@@ -394,7 +395,7 @@ private fun questionPanel(
                 AuctionResult(state.findPlayer(it.leaderId!!)!!.name, it.bid!!, it.delta!!, state.isTimerPaused)
             } ?: state.directQuestion?.let {
                 AuctionResult(state.findPlayer(it.playerId)!!.name, it.correctAward, it.delta!!,
-                    state.isTimerPaused, "Potential award")
+                    state.isTimerPaused, language.potentialAward)
             },
         )
         else -> {
@@ -404,7 +405,7 @@ private fun questionPanel(
                 theme = state.secretQuestion?.theme ?: theme,
                 price = state.directQuestion?.correctAward ?: question.price.takeUnless { phase == GamePhase.FinalAnswering },
                 winner = state.directQuestion?.playerId?.let { state.findPlayer(it)!!.name },
-                priceLabel = state.directQuestion?.takeUnless { state.auction != null }?.let { "Potential award" },
+                priceLabel = state.directQuestion?.takeUnless { state.auction != null }?.let { language.potentialAward },
                 items = items.shown(playback.media, point, if (host) {
                     state.answerAttempt?.point ?: state.groupQuestion?.takeIf {
                         it.kind == com.sick.model.GroupKind.FirstCorrect && phase == GamePhase.GroupAnswering
@@ -528,7 +529,7 @@ private fun hostControls(state: GameState, phase: GamePhase, playback: PlaybackV
             canPick = !state.isTimerPaused,
         )
         GamePhase.PlayerAnswering -> HostControls.Answering(
-            playerName = nameOf(state.answeringPlayerId) ?: "Unknown",
+            playerName = nameOf(state.answeringPlayerId) ?: language.text("Неизвестный игрок", "Unknown"),
             timer = answerTimer(state),
             canJudge = state.currentQuestion?.answer !is PackAnswer.Select,
             auction = state.auction?.let {

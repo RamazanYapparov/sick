@@ -1,5 +1,6 @@
 package app.ui.media
 
+import app.i18n.UiMessage
 import io.github.oshai.kotlinlogging.KotlinLogging
 import uk.co.caprica.vlcj.player.base.MediaPlayer
 import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
@@ -27,7 +28,7 @@ fun createMediaListener(
     normalizedUri: String,
     onTotalMs: (Double) -> Unit,
     onCurrentMs: (Double) -> Unit,
-    onErrorMsg: (String) -> Unit,
+    onErrorMsg: (UiMessage) -> Unit,
     onFinished: () -> Unit,
     onErrorExtra: ((MediaPlayer) -> Unit)? = null,
 ): MediaPlayerEventAdapter {
@@ -55,7 +56,7 @@ fun createMediaListener(
                 normalizedUri
             }
             logger.warn { "$tag: vlc error event (state=$state, uri=$mrl, requested=$normalizedUri)" }
-            onErrorMsg("Playback error ($state)")
+            onErrorMsg(UiMessage("Ошибка воспроизведения", "Playback error"))
             onErrorExtra?.invoke(mediaPlayer)
         }
     }

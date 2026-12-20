@@ -1,5 +1,7 @@
 package app.state
 
+import app.i18n.language
+
 import androidx.compose.ui.graphics.ImageBitmap
 import com.sick.model.Answer
 import com.sick.model.ImagePoint
@@ -26,8 +28,8 @@ internal fun ShownItem.suggestion(): String? {
     val submitted = submittedPoint ?: return null
     val bitmap = picture?.bitmap ?: return null
     return when (PointGeometry(bitmap.width.toDouble(), bitmap.height.toDouble()).hit(target, submitted)) {
-        true -> "Suggested verdict · Correct"
-        false -> "Suggested verdict · Wrong"
+        true -> language.text("Рекомендация · Верно", "Suggested verdict · Correct")
+        false -> language.text("Рекомендация · Неверно", "Suggested verdict · Wrong")
         null -> null
     }
 }

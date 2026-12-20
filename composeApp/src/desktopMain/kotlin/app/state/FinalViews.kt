@@ -1,5 +1,6 @@
 package app.state
 
+import app.i18n.language
 import app.session.PlaybackView
 import com.sick.event.*
 import com.sick.model.Answer
@@ -26,7 +27,8 @@ internal fun FinalRoundState.isReady(player: UUID): Boolean = when (phase) {
     else -> false
 }
 
-private val GameState.themeTurn get() = if (settings.playAllThemes) "selects a theme" else "removes a theme"
+private val GameState.themeTurn get() = if (settings.playAllThemes) language.text("выбирает тему", "selects a theme")
+    else language.text("исключает тему", "removes a theme")
 
 private fun GameState.themeLabel(index: Int) = "${index + 1}. ${checkNotNull(currentRound).themes[index].name}"
 
@@ -35,11 +37,11 @@ internal fun GameState.finalPanel(host: Boolean, picture: PointPicture?): Panel?
     val timer = if (f.seconds > 0) TimerView(f.seconds, isTimerPaused) else null
     return when (f.phase) {
         GamePhase.FinalThemeElimination -> Panel.FinalSetup(
-            "${f.remover?.let { findPlayer(it)!!.name } ?: "Host chooses who"} $themeTurn",
+            "${f.remover?.let { findPlayer(it)!!.name } ?: language.text("Ведущий решает, кто", "Host chooses who")} $themeTurn",
             f.themes.map(::themeLabel), timer,
         )
         GamePhase.FinalBetting, GamePhase.RevealingFinalQuestion -> Panel.FinalSetup(
-            if (f.phase == GamePhase.FinalBetting) "Place your stakes" else "Get ready",
+            if (f.phase == GamePhase.FinalBetting) language.placeStakes else language.getReady,
             listOf(checkNotNull(currentRound).themes[f.themes.single()].name), timer,
         )
         GamePhase.FinalReview -> {
@@ -47,7 +49,7 @@ internal fun GameState.finalPanel(host: Boolean, picture: PointPicture?): Panel?
             Panel.FinalReview(
                 player = findPlayer(f.reviewing)!!.name,
                 answer = revealed?.takeIf { it.point == null }?.let {
-                    it.optionId?.let(::optionText) ?: it.text.ifBlank { "No answer" }
+                    it.optionId?.let(::optionText) ?: it.text.ifBlank { language.noAnswer }
                 },
                 image = revealed?.point?.let { submitted ->
                     val target = checkNotNull(currentQuestion).answer as Answer.Point
@@ -72,41 +74,43 @@ internal fun GameState.finalControls(playback: PlaybackView): HostControls.Final
             actions.add(FinalAction(label, event))
         }
     }
-    fun readiness() = "${f.roster.count { f.isReady(it) }} / ${f.roster.size} ready"
+    fun readiness() = language.readiness(f.roster.count { f.isReady(it) }, f.roster.size)
     val prompt = when (f.phase) {
         GamePhase.FinalThemeElimination -> {
             val player = f.remover
             if (player == null) {
                 f.candidates.forEach { action(findPlayer(it)!!.name, PickRemover(step, it)) }
-                "Tied scores. Choose who $themeTurn."
+                "${language.text("Счёт равный. Решите, кто", "Tied scores. Choose who")} $themeTurn."
             } else {
                 val selecting = settings.playAllThemes
                 f.themes.forEach {
                     action(themeLabel(it), if (selecting) HostSelectFinalTheme(step, it) else HostRemoveTheme(step, it))
                 }
-                "${if (selecting) "Select" else "Remove"} a theme for ${findPlayer(player)!!.name}"
+                val prompt = if (selecting) language.text("Выберите тему за игрока", "Select a theme for")
+                    else language.text("Исключите тему за игрока", "Remove a theme for")
+                "$prompt ${findPlayer(player)!!.name}"
             }
         }
         GamePhase.FinalBetting -> {
-            action("Close betting", CloseBetting(step))
-            "Stakes · ${readiness()}"
+            action(language.closeBetting, CloseBetting(step))
+            "${language.text("Ставки", "Stakes")} · ${readiness()}"
         }
-        GamePhase.RevealingFinalQuestion -> "Get ready"
+        GamePhase.RevealingFinalQuestion -> language.getReady
         GamePhase.FinalAnswering -> {
-            action("Close answers", CloseAnswers(step))
-            "Answers · ${readiness()}"
+            action(language.closeAnswers, CloseAnswers(step))
+            "${language.text("Ответы", "Answers")} · ${readiness()}"
         }
         GamePhase.FinalReview -> {
             val player = "${findPlayer(f.reviewing)!!.name} · ${f.cursor + 1} / ${f.roster.size}"
             when (f.stage) {
-                ReviewStage.Name -> if (isTimerPaused) "$player · Paused" else "$player · Answer in ${f.seconds}s"
+                ReviewStage.Name -> "$player · ${language.reviewTimer(isTimerPaused, f.seconds)}"
                 ReviewStage.Answer -> {
                     judgment = FinalJudgment(step)
                     player
                 }
                 ReviewStage.Outcome -> {
                     action(
-                        if (f.cursor == f.reviewOrder.lastIndex) "Show correct answer" else "Next player",
+                        language.advanceReview(f.cursor == f.reviewOrder.lastIndex),
                         AdvanceReview(step),
                     )
                     player
@@ -114,18 +118,18 @@ internal fun GameState.finalControls(playback: PlaybackView): HostControls.Final
             }
         }
         GamePhase.ShowingFinalAnswer -> {
-            action("Continue", EndFinal(step))
-            "Correct answer"
+            action(language.proceed, EndFinal(step))
+            language.correctAnswer
         }
     }
     if (isTimerPaused || f.seconds > 0 || playback.canSkipMedia) {
-        action(if (isTimerPaused) "Resume" else "Pause", PauseFinal(step, !isTimerPaused))
+        action(if (isTimerPaused) language.resume else language.pause, PauseFinal(step, !isTimerPaused))
     }
     if (f.phase != GamePhase.FinalReview && f.phase != GamePhase.ShowingFinalAnswer) {
         if (settings.playAllThemes && f.phase != GamePhase.FinalThemeElimination) {
-            action("Skip Question", SkipFinalQuestion(step))
+            action(language.skipQuestion, SkipFinalQuestion(step))
         }
-        action("Skip Final", SkipFinal(step))
+        action(language.text("Пропустить финал", "Skip Final"), SkipFinal(step))
     }
     return HostControls.Final(
         prompt, actions, judgment,

@@ -389,7 +389,7 @@ class SpecialPlaybackTest {
         t.reject(ConfirmStake(step, t.ids[0], 0))
         t.send(ConfirmStake(step, t.ids[0], 501))
         t.reject(ConfirmStake(step, t.ids[0], 501))
-        assertFalse(t.views.toString().contains("Stake 501"))
+        assertFalse(t.views.toString().contains("Ставка 501"))
         seconds(3)
         t.write(0, "Correct", true)
         t.send(CloseAnswers(t.g.step))

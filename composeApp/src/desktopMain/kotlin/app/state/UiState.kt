@@ -1,5 +1,7 @@
 package app.state
 
+import app.i18n.UiMessage
+import app.i18n.language
 import app.session.PackRecord
 import app.session.ScannedPackInfo
 import com.sick.model.GameSettings
@@ -20,8 +22,8 @@ data class HostSession(
     val settings: GameSettings,
     val showGameSettings: Boolean = false,
     val loadedPackPath: String? = null,
-    val errorMessage: String? = null,
-    val infoMessage: String? = null,
+    val errorMessage: UiMessage? = null,
+    val infoMessage: UiMessage? = null,
     val showPackBrowser: Boolean = false,
     val scannedPacks: List<ScannedPackInfo> = emptyList(),
     val isScanningPacks: Boolean = false,
@@ -31,4 +33,4 @@ data class HostSession(
 
 /** Reaction Time as seconds with millisecond precision, e.g. `2.340 s`. */
 fun formatReactionTime(millis: Long): String =
-    "${millis / 1000}.${(millis % 1000).toString().padStart(3, '0')} s"
+    "${millis / 1000}${language.text(",", ".")}${(millis % 1000).toString().padStart(3, '0')} ${language.text("с", "s")}"

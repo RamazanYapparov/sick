@@ -2,6 +2,8 @@
 
 package app.ui.components
 
+import app.i18n.language
+
 import app.ui.theme.Palette
 import app.session.DesktopSessionController
 import app.state.HostControls
@@ -49,7 +51,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun PhaseControls(controls: HostControls, controller: DesktopSessionController) {
-    SectionCard("Controls") {
+    SectionCard(language.text("Управление", "Controls")) {
         when (controls) {
             is HostControls.Final -> {
                 var settling by rememberDecisionGuard()
@@ -62,9 +64,11 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
                     key(price.step) {
                         var text by remember { mutableStateOf(price.minimum.toString()) }
                         val amount = text.toIntOrNull()
-                        Text("Choose price for ${price.player}")
+                        Text("${language.text("Выберите цену за игрока", "Choose price for")} ${price.player}")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(enabled = !settling && price.enabled, onClick = { text = price.minimum.toString() }) { Text("Minimum ${price.minimum}") }
+                            Button(enabled = !settling && price.enabled, onClick = { text = price.minimum.toString() }) {
+                                Text("${language.text("Минимум", "Minimum")} ${price.minimum}")
+                            }
                             OutlinedTextField(
                                 value = text, onValueChange = { text = it.filter(Char::isDigit) },
                                 modifier = Modifier.width(140.dp), singleLine = true,
@@ -72,10 +76,12 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 isError = amount == null || !price.accepts(amount),
                             )
-                            Button(enabled = !settling && price.enabled, onClick = { text = price.highestChoice.toString() }) { Text("Maximum ${price.highestChoice}") }
-                            if (price.priceStep > 0) Text("Step ${price.priceStep}")
+                            Button(enabled = !settling && price.enabled, onClick = { text = price.highestChoice.toString() }) {
+                                Text("${language.text("Максимум", "Maximum")} ${price.highestChoice}")
+                            }
+                            if (price.priceStep > 0) Text("${language.text("Шаг", "Step")} ${price.priceStep}")
                             Button(enabled = !settling && price.enabled && amount != null && price.accepts(amount),
-                                onClick = { dispatch(price.choose(checkNotNull(amount))) }) { Text("Confirm price") }
+                                onClick = { dispatch(price.choose(checkNotNull(amount))) }) { Text(language.text("Подтвердить цену", "Confirm price")) }
                         }
                     }
                 }
@@ -92,37 +98,39 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
                         Button(enabled = !settling, onClick = { dispatch(action.event) }) { Text(action.label) }
                     }
                     controls.skipMedia?.let {
-                        Button(enabled = !settling, onClick = { controller.skipFinalMedia(it) }) { Text("Skip Media") }
+                        Button(enabled = !settling, onClick = { controller.skipFinalMedia(it) }) { Text(language.skipMedia) }
                     }
                     controls.replayStep?.let {
-                        Button(enabled = !settling, onClick = { controller.replayFinalMedia(it) }) { Text("Replay Media") }
+                        Button(enabled = !settling, onClick = { controller.replayFinalMedia(it) }) { Text(language.replayMedia) }
                     }
                 }
             }
             is HostControls.Lobby -> {
-                Text("Load a pack, add players, then start the game.")
+                Text(language.text("Загрузите пакет, дождитесь подключения игроков и начните игру.",
+                    "Load a pack, add players, then start the game."))
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = controller::startGame, enabled = controls.canStart) {
-                    Text("Start Game")
+                    Text(language.text("Начать игру", "Start Game"))
                 }
             }
             is HostControls.ChoosingPlayer -> {
-                Text("Name the Chooser (players with the lowest score).")
+                Text(language.text("Выберите, кто из игроков с наименьшим счётом будет ходить.",
+                    "Name the Chooser (players with the lowest score)."))
                 Spacer(Modifier.height(8.dp))
                 PlayerChipRow(choices = controls.candidates, onClick = controller::selectActivePlayer)
             }
             is HostControls.ChoosingQuestion -> {
-                Text("Chooser: ${controls.chooserName ?: "No chooser"}")
+                Text("${language.text("Выбирает вопрос", "Chooser")}: ${controls.chooserName ?: language.text("не назначен", "No chooser")}")
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = controller::skipRound) {
-                    Text("Skip Round")
+                    Text(language.text("Пропустить раунд", "Skip Round"))
                 }
             }
             HostControls.Revealing -> {
-                Text("Revealing question…")
+                Text(language.text("Объявление вопроса…", "Revealing question…"))
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = controller::skipQuestion) {
-                    Text("Skip")
+                    Text(language.text("Пропустить", "Skip"))
                 }
             }
             is HostControls.Auction -> {
@@ -130,12 +138,12 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
                 Text(timerLabel(timer))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PauseButton(timer.paused, controller)
-                    Button(onClick = controller::skipQuestion) { Text("Skip Question") }
+                    Button(onClick = controller::skipQuestion) { Text(language.skipQuestion) }
                 }
                 var settling by rememberDecisionGuard()
                 val enabled = !timer.paused && !settling
                 if (controls.tied.isNotEmpty()) {
-                    Text("Tied scores. Choose the next bidder.")
+                    Text(language.text("Счёт равный. Выберите, кто сделает следующую ставку.", "Tied scores. Choose the next bidder."))
                     PlayerChipRow(
                         choices = controls.tied,
                         enabled = enabled,
@@ -153,26 +161,27 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
                 }
             }
             is HostControls.Question -> {
-                Text("Question is live. ${timerLabel(controls.timer)}")
+                Text("${language.text("Вопрос открыт.", "Question is live.")} ${timerLabel(controls.timer)}")
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PauseButton(controls.timer.paused, controller)
                     if (controls.canSkipMedia) {
                         Button(onClick = controller::skipMedia) {
-                            Text("Skip Media")
+                            Text(language.skipMedia)
                         }
                     }
                     if (controls.canReplayMedia) {
                         Button(onClick = controller::replayMedia) {
-                            Text("Replay Media")
+                            Text(language.replayMedia)
                         }
                     }
                     Button(onClick = controller::skipQuestion) {
-                        Text("Skip Question")
+                        Text(language.skipQuestion)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Text("Choose answering player manually or wait for a phone buzz.")
+                Text(language.text("Выберите отвечающего или дождитесь нажатия кнопки на телефоне.",
+                    "Choose answering player manually or wait for a phone buzz."))
                 Spacer(Modifier.height(8.dp))
                 PlayerChipRow(
                     choices = controls.picks,
@@ -181,17 +190,18 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
                 )
             }
             is HostControls.Answering -> {
-                val prompt = if (controls.canJudge) "Answering player: ${controls.playerName}"
-                    else "${controls.playerName} is choosing an answer on their phone"
-                Text(if (controls.timer == null) "${controls.playerName} submitted a point" else "$prompt. ${timerLabel(controls.timer)}")
+                val prompt = if (controls.canJudge) "${language.text("Отвечает", "Answering player")}: ${controls.playerName}"
+                    else "${controls.playerName} ${language.text("выбирает ответ на телефоне", "is choosing an answer on their phone")}"
+                Text(if (controls.timer == null) "${controls.playerName} · ${language.text("Точка отправлена", "Point submitted")}"
+                    else "$prompt. ${timerLabel(controls.timer)}")
                 Spacer(Modifier.height(8.dp))
                 val auction = controls.auction
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     (auction?.paused ?: controls.timer?.paused)?.let { PauseButton(it, controller) }
                     if (auction != null) {
-                        if (auction.canSkipMedia) Button(onClick = controller::skipMedia) { Text("Skip Media") }
-                        if (auction.canReplayMedia) Button(onClick = controller::replayMedia) { Text("Replay Media") }
-                        Button(onClick = controller::skipQuestion) { Text("Skip Question") }
+                        if (auction.canSkipMedia) Button(onClick = controller::skipMedia) { Text(language.skipMedia) }
+                        if (auction.canReplayMedia) Button(onClick = controller::replayMedia) { Text(language.replayMedia) }
+                        Button(onClick = controller::skipQuestion) { Text(language.skipQuestion) }
                     }
                     if (controls.canJudge) {
                         VerdictButtons(
@@ -199,32 +209,33 @@ internal fun PhaseControls(controls: HostControls, controller: DesktopSessionCon
                             enabled = auction?.paused != true,
                         )
                     }
-                    if (auction == null) Button(onClick = controller::skipAnswer) { Text("Skip Answer") }
+                    if (auction == null) Button(onClick = controller::skipAnswer) { Text(language.text("Пропустить ответ", "Skip Answer")) }
                 }
             }
-            HostControls.ShowingRejectedOption -> Text("Wrong answer. Buzz Window reopens shortly.")
+            HostControls.ShowingRejectedOption -> Text(language.text("Неверно. Скоро можно будет снова нажать кнопку.",
+                "Wrong answer. Buzz Window reopens shortly."))
             is HostControls.ShowingAnswer -> {
-                Text("Answer revealed.")
+                Text(language.text("Ответ показан.", "Answer revealed."))
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     controls.auctionPaused?.let { PauseButton(it, controller) }
                     Button(onClick = controller::showAnswer, enabled = controls.auctionPaused != true) {
-                        Text("Continue")
+                        Text(language.proceed)
                     }
                 }
             }
             is HostControls.RoundEnd -> {
-                Text("Round complete.")
+                Text(language.text("Раунд завершён.", "Round complete."))
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = controller::nextRound) {
-                    Text(if (controls.lastRound) "Finish Game" else "Next Round")
+                    Text(if (controls.lastRound) language.text("Завершить игру", "Finish Game") else language.text("Следующий раунд", "Next Round"))
                 }
             }
             HostControls.GameOver -> {
-                Text("Game over.")
+                Text(language.text("Игра окончена.", "Game over."))
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = controller::resetGame) {
-                    Text("New Game")
+                    Text(language.text("Новая игра", "New Game"))
                 }
             }
         }
@@ -244,10 +255,13 @@ private fun rememberDecisionGuard(): androidx.compose.runtime.MutableState<Boole
     return settling
 }
 
-private fun timerLabel(timer: TimerView) = when {
-    timer.paused -> "Timer: ${timer.seconds}s (paused)"
-    timer.mediaHold -> "Timer: ${timer.seconds}s (Media Hold)"
-    else -> "Timer: ${timer.seconds}s"
+private fun timerLabel(timer: TimerView): String {
+    val label = "${language.text("Таймер", "Timer")}: ${language.seconds(timer.seconds)}"
+    return when {
+        timer.paused -> "$label (${language.text("пауза", "paused")})"
+        timer.mediaHold -> "$label (${language.mediaHold})"
+        else -> label
+    }
 }
 
 @Composable
@@ -256,9 +270,9 @@ private fun BidControls(bid: ProxyBid, enabled: Boolean, onBid: (Int) -> Unit, o
     val amount = text.toIntOrNull()
     val lower = amount?.let(bid::lower)
     val higher = amount?.let(bid::higher)
-    val limits = if (bid.allInOnly) "All in only · ${bid.maximum}"
-        else "${bid.minimum}–${bid.maximum} · step ${bid.step}"
-    Text("Bid for ${bid.player.name} · $limits")
+    val limits = if (bid.allInOnly) "${language.text("Только ва-банк", "All in only")} · ${bid.maximum}"
+        else "${bid.minimum}–${bid.maximum} · ${language.text("шаг", "step")} ${bid.step}"
+    Text("${language.text("Ставка за игрока", "Bid for")} ${bid.player.name} · $limits")
     Spacer(Modifier.height(8.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(enabled = enabled && lower != null, onClick = { text = lower.toString() }) { Text("−") }
@@ -272,11 +286,11 @@ private fun BidControls(bid: ProxyBid, enabled: Boolean, onBid: (Int) -> Unit, o
             isError = amount == null || !bid.accepts(amount),
         )
         Button(enabled = enabled && higher != null, onClick = { text = higher.toString() }) { Text("+") }
-        Button(enabled = enabled, onClick = { text = bid.maximum.toString() }) { Text("All in") }
+        Button(enabled = enabled, onClick = { text = bid.maximum.toString() }) { Text(language.allIn) }
         Button(enabled = enabled && amount != null && bid.accepts(amount), onClick = { onBid(checkNotNull(amount)) }) {
-            Text("Bid")
+            Text(language.text("Сделать ставку", "Bid"))
         }
-        if (bid.canPass) Button(enabled = enabled, onClick = onPass) { Text("Pass") }
+        if (bid.canPass) Button(enabled = enabled, onClick = onPass) { Text(language.pass) }
     }
 }
 
@@ -284,11 +298,11 @@ private fun BidControls(bid: ProxyBid, enabled: Boolean, onBid: (Int) -> Unit, o
 private fun PauseButton(paused: Boolean, controller: DesktopSessionController) {
     if (paused) {
         Button(onClick = controller::resumeTimer) {
-            Text("Resume")
+            Text(language.resume)
         }
     } else {
         Button(onClick = controller::pauseTimer) {
-            Text("Pause")
+            Text(language.pause)
         }
     }
 }
@@ -317,8 +331,8 @@ private fun VerdictButtons(
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-        segment(ScoreMultiplier.HALF, "x0.5", RoundedCornerShape(topStart = corner, bottomStart = corner), alpha = 0.6f)
-        segment(ScoreMultiplier.FULL, "Correct", RectangleShape, alpha = 1f)
+        segment(ScoreMultiplier.HALF, language.text("x0,5", "x0.5"), RoundedCornerShape(topStart = corner, bottomStart = corner), alpha = 0.6f)
+        segment(ScoreMultiplier.FULL, language.correct, RectangleShape, alpha = 1f)
         segment(ScoreMultiplier.DOUBLE, "x2", RoundedCornerShape(topEnd = corner, bottomEnd = corner), alpha = 0.6f)
     }
     Button(
@@ -326,15 +340,15 @@ private fun VerdictButtons(
         enabled = enabled,
         colors = ButtonDefaults.buttonColors(backgroundColor = Palette.Error, contentColor = Color.White),
     ) {
-        Text("Wrong")
+        Text(language.wrong)
     }
 }
 
 @Composable
 internal fun HostAnswerCard(summary: List<String>?, images: List<QuestionDisplayItem.Image>) {
-    SectionCard("Host Answer") {
+    SectionCard(language.text("Ответ для ведущего", "Host Answer")) {
         if (summary == null) {
-            Text("No active question.")
+            Text(language.text("Нет активного вопроса.", "No active question."))
         } else {
             summary.forEach { line ->
                 Text(line)
@@ -358,9 +372,9 @@ private fun AnswerImage(image: QuestionDisplayItem.Image, modifier: Modifier) {
     Box(modifier, contentAlignment = Alignment.Center) {
         val bitmap = result?.getOrNull()
         when {
-            bitmap != null -> Image(bitmap, "Correct answer", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            result == null -> Text("Loading image…")
-            else -> Text("Image unavailable", color = Palette.Error)
+            bitmap != null -> Image(bitmap, language.correctAnswer, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            result == null -> Text(language.loadingImage)
+            else -> Text(language.text("Изображение недоступно", "Image unavailable"), color = Palette.Error)
         }
     }
 }

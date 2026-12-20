@@ -245,7 +245,7 @@ class FinalPlaybackTest {
         assertNull(t.controls.judgment)
         t.send(AdvanceReview(t.f.step))
         seconds(1)
-        t.panels.forEach { assertEquals(Panel.FinalReview("P2", "No answer", 1, -1), it) }
+        t.panels.forEach { assertEquals(Panel.FinalReview("P2", "Нет ответа", 1, -1), it) }
         assertNull(t.controls.judgment)
     }
 
@@ -282,7 +282,7 @@ class FinalPlaybackTest {
             t.send(AdvanceReview(t.f.step))
         }
         seconds(1)
-        t.panels.forEach { assertEquals(Panel.FinalReview("P2", "No answer", 1, -1), it) }
+        t.panels.forEach { assertEquals(Panel.FinalReview("P2", "Нет ответа", 1, -1), it) }
         assertEquals(listOf(2, -1, -1), t.engine.state.players.map { it.score })
         t.send(AdvanceReview(t.f.step))
         t.panels.forEach { assertEquals(target, assertIs<Panel.Answer>(it).items.single().point) }
@@ -304,7 +304,7 @@ class FinalPlaybackTest {
             t.panels.forEach { assertEquals(Panel.FinalReview("P0", null, null, null), it) }
             assertEquals(0, t.engine.state.players.single().score)
             seconds(1)
-            t.panels.forEach { assertEquals(Panel.FinalReview("P0", "No answer", 1, -1), it) }
+            t.panels.forEach { assertEquals(Panel.FinalReview("P0", "Нет ответа", 1, -1), it) }
             assertNull(t.controls.judgment)
             t.send(AdvanceReview(t.f.step))
             t.panels.forEach { assertEquals(answer, assertIs<Panel.Answer>(it).answer) }

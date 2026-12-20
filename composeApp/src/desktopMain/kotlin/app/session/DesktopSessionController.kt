@@ -3,6 +3,10 @@ package app.session
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.i18n.Language
+import app.i18n.UiMessage
+import app.i18n.language
+import app.i18n.uiMessage
 import app.session.PackScanner
 import app.session.ScannedPackInfo
 import app.state.AudioPlaybackState
@@ -99,12 +103,15 @@ class DesktopSessionController(
         if (startupArgs.isNotEmpty()) {
             val argument = startupArgs.singleOrNull()
             if (argument.isNullOrBlank()) {
-                setError("Expected one Pack path. Put paths containing spaces in quotes.")
+                setError(UiMessage(
+                    "Укажите путь к одному пакету. Если в пути есть пробелы, заключите его в кавычки.",
+                    "Expected one Pack path. Put paths containing spaces in quotes.",
+                ))
             } else {
                 try {
                     loadPack(Path.of(argument).toAbsolutePath())
                 } catch (error: InvalidPathException) {
-                    setError("Invalid Pack path: ${error.input}")
+                    setError(UiMessage("Некорректный путь к пакету: ${error.input}", "Invalid Pack path: ${error.input}"))
                 }
             }
         }
@@ -123,6 +130,13 @@ class DesktopSessionController(
     fun loadPackFromDialog() {
         val path = pickSiqFile() ?: return
         loadPack(path)
+    }
+
+    internal fun changeLanguage(selection: Language) {
+        if (language == selection) return
+        language = selection
+        // The audience snapshots also contain prompts and summaries built outside Compose.
+        publishState()
     }
 
     fun showGameSettings() {
@@ -185,11 +199,12 @@ class DesktopSessionController(
                     val remaining = scannedPacks.filterNot { it.path == path }
                     scannedPacks = remaining
                     updateSession { copy(scannedPacks = remaining) }
-                    setInfo("Deleted ${path.fileName}")
+                    setInfo(UiMessage("Удалён файл: ${path.fileName}", "Deleted ${path.fileName}"))
                 }
                 .onFailure { error ->
                     logger.error(error) { "Failed to delete $path" }
-                    setError(error.message ?: "Failed to delete $path")
+                    setError(if (canMoveToTrash) UiMessage("Не удалось переместить в корзину: $path", "Could not move $path to the Recycle Bin")
+                        else UiMessage("Не удалось удалить файл: $path", "Failed to delete $path"))
                 }
         }
     }
@@ -198,8 +213,8 @@ class DesktopSessionController(
         val pack = openedPack?.pack
         replaceSession(pack ?: emptyPack())
         setInfo(
-            if (pack != null) "Game reset with current pack."
-            else "Empty game created. Load a pack to start playing."
+            if (pack != null) UiMessage("Игра начата заново с тем же пакетом.", "Game reset with current pack.")
+            else UiMessage("Игра создана. Загрузите пакет, чтобы начать.", "Empty game created. Load a pack to start playing.")
         )
     }
 
@@ -237,7 +252,7 @@ class DesktopSessionController(
         engine.process(event).fold(
             ifLeft = { error ->
                 logger.warn { "dispatch: ${event::class.simpleName} rejected: ${error.message}" }
-                setError(error.message)
+                setError(error.uiMessage())
             },
             ifRight = {
                 logger.debug { "dispatch: ${event::class.simpleName} OK -> ${engine.phase.name}" }
@@ -295,13 +310,16 @@ class DesktopSessionController(
                 replaceSession(opened.pack)
                 // A media player may still hold one of its files; what is left is deleted at exit.
                 previous?.close()
-                setInfo("Loaded pack: ${opened.pack.name}")
+                setInfo(UiMessage("Загружен пакет: ${opened.pack.name}", "Loaded pack: ${opened.pack.name}"))
                 logger.info { "Loaded pack: ${opened.pack.name} from $path" }
                 logPackContents(opened.pack)
             }
             .onFailure { error ->
-                error.printStackTrace()
-                setError(error.message ?: "Failed to load pack")
+                setError(when (error) {
+                    is java.nio.file.NoSuchFileException -> UiMessage("Файл не найден: $path", "File not found: $path")
+                    is java.nio.file.AccessDeniedException -> UiMessage("Нет доступа к файлу: $path", "Access denied: $path")
+                    else -> UiMessage("Не удалось загрузить пакет: $path", "Failed to load pack: $path")
+                })
                 logger.error(error) { "Failed to load pack from $path" }
             }
     }
@@ -436,11 +454,11 @@ class DesktopSessionController(
         uiState = uiState.copy(session = uiState.session.change())
     }
 
-    private fun setError(message: String) {
+    private fun setError(message: UiMessage) {
         updateSession { copy(errorMessage = message, infoMessage = null) }
     }
 
-    private fun setInfo(message: String) {
+    private fun setInfo(message: UiMessage) {
         updateSession { copy(infoMessage = message, errorMessage = null) }
     }
 

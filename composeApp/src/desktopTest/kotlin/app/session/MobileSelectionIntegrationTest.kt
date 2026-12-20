@@ -3,6 +3,7 @@ package app.session
 import app.state.AuctionResult
 import app.state.HostControls
 import app.state.Panel
+import com.sick.state.GamePhase
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.sick.service.ScoreMultiplier
@@ -92,7 +93,7 @@ class MobileSelectionIntegrationTest {
             assertEquals("accepted", alice.await("result")["outcome"].asText())
             assertIs<Panel.Revealing>(edt { controller.uiState.sharedDisplay.panel })
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(7)
-            while (edt { controller.uiState.host.phaseName } == "RevealingQuestion" && System.nanoTime() < deadline) Thread.sleep(20)
+            while (edt { controller.uiState.host.phase } == GamePhase.RevealingQuestion && System.nanoTime() < deadline) Thread.sleep(20)
             val host = assertIs<Panel.Question>(edt { controller.uiState.host.panel })
             val shared = assertIs<Panel.Question>(edt { controller.uiState.sharedDisplay.panel })
             assertEquals(host.items, shared.items)
@@ -186,9 +187,9 @@ class MobileSelectionIntegrationTest {
             assertIs<Panel.Revealing>(views().sharedDisplay.panel)
             edt { controller.skipQuestion() }
             edt { controller.showAnswer() }
-            assertEquals("RoundEnd", views().host.phaseName)
+            assertEquals(GamePhase.RoundEnd, views().host.phase)
             edt { controller.nextRound() }
-            assertEquals("FinalBetting", views().host.phaseName)
+            assertEquals(GamePhase.FinalBetting, views().host.phase)
         }
     }
 
@@ -209,7 +210,7 @@ class MobileSelectionIntegrationTest {
                 controller.finalAction(controls.actions.single { it.label == label }.event)
             }
             edt { controller.startGame() }
-            action("Skip Final")
+            action("Пропустить финал")
             assertTrue(views().host.players.all { it.score == 0 })
             assertFalse(views().session.packHistory.values.single().finished)
             edt { controller.nextRound() }
@@ -239,17 +240,17 @@ class MobileSelectionIntegrationTest {
                     val judgment = assertNotNull(assertIs<HostControls.Final>(revealed.host.controls).judgment)
                     edt { controller.finalAction(judgment.accept(ScoreMultiplier.FULL)) }
                     assertEquals(Panel.FinalReview(name, "$name text", stake, stake), views().sharedDisplay.panel)
-                    action(if (name == "Alice") "Next player" else "Show correct answer")
+                    action(if (name == "Alice") "Следующий игрок" else "Показать правильный ответ")
                 }
                 assertIs<Panel.Answer>(views().sharedDisplay.panel)
-                action("Continue")
-                assertEquals("RoundEnd", views().host.phaseName)
+                action("Продолжить")
+                assertEquals(GamePhase.RoundEnd, views().host.phase)
             }
             playFinal(1)
             edt { controller.nextRound() }
             playFinal(1)
             edt { controller.nextRound() }
-            assertEquals("ChoosingPlayer", views().host.phaseName)
+            assertEquals(GamePhase.ChoosingPlayer, views().host.phase)
             edt { controller.selectActivePlayer(java.util.UUID.fromString(aliceId)) }
             val id = views().host.board!!.themes.single().questions.single().id
             edt { controller.selectQuestion(id) }
@@ -262,7 +263,7 @@ class MobileSelectionIntegrationTest {
             assertTrue(standings.rows.all { it.isWinner && it.score == 4 && it.stats.correct == 3 })
             assertFalse(views().session.packHistory.values.single().finished)
             edt { controller.nextRound() }
-            assertEquals("GameOver", views().host.phaseName)
+            assertEquals(GamePhase.GameOver, views().host.phase)
             assertTrue(views().session.packHistory.values.single().finished)
         }
     }
@@ -281,23 +282,23 @@ class MobileSelectionIntegrationTest {
             val alice = phone(aliceId)
             val bob = phone(join("Bob"))
             fun views() = edt { controller.uiState }
-            fun awaitHost(phase: String) {
+            fun awaitHost(phase: GamePhase) {
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6)
-                while (views().host.phaseName != phase && System.nanoTime() < deadline) Thread.sleep(20)
-                assertEquals(phase, views().host.phaseName)
+                while (views().host.phase != phase && System.nanoTime() < deadline) Thread.sleep(20)
+                assertEquals(phase, views().host.phase)
             }
 
             edt { controller.startGame() }
             val id = java.util.UUID.fromString(aliceId)
             edt { controller.selectActivePlayer(id) }
             edt { controller.selectQuestion(controller.uiState.host.board!!.themes.single().questions.single().id) }
-            awaitHost("ShowingQuestion")
+            awaitHost(GamePhase.ShowingQuestion)
             edt { controller.chooseAnsweringPlayer(id) }
             assertFalse(assertIs<HostControls.Answering>(views().host.controls).canJudge)
             alice.submitOption(0)
             assertEquals(Verdict.Wrong, views().sharedDisplay.feedback!!.verdict)
             assertEquals("A · Кот", views().sharedDisplay.feedback!!.choice)
-            awaitHost("ShowingQuestion")
+            awaitHost(GamePhase.ShowingQuestion)
             assertNull(views().sharedDisplay.feedback)
             bob.send(mapOf("type" to "buzz", "requestId" to 1))
             assertEquals("accepted", bob.await("result")["outcome"].asText())
@@ -370,7 +371,7 @@ class MobileSelectionIntegrationTest {
             assertEquals("accepted", alice.await("result")["outcome"].asText())
             val host = edt { controller.uiState.host }
             assertEquals(ImagePoint(0.58, 0.5), (host.panel as Panel.Question).items.single().submittedPoint)
-            assertEquals("Suggested verdict · Wrong", host.answerSummary!!.last())
+            assertEquals("Рекомендация · Неверно", host.answerSummary!!.last())
             edt { controller.markAnswerCorrect(ScoreMultiplier.DOUBLE) }
             assertEquals(200, edt { controller.uiState.host.players.single().score })
         }

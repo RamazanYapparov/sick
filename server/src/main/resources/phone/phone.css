@@ -12,7 +12,9 @@ label { display: block; margin: 1rem 0 .4rem; }
 #screen-stream { position: fixed; top: 0; left: 0; width: 8px; height: 8px; pointer-events: none; }
 button { cursor: pointer; font-weight: 700; touch-action: manipulation; background: #5ec8f8; color: #08111c; }
 button:disabled { opacity: .45; cursor: default; }
-button:focus-visible, input:focus-visible { outline: 3px solid #ffdc72; outline-offset: 3px; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #ffdc72; outline-offset: 3px; }
+#language { font: inherit; background: #263b5d; color: inherit; padding: .45rem; border: 1px solid #47618b; border-radius: .6rem; }
+#join-section #language { display: block; margin-left: auto; }
 #join-btn { width: 100%; margin-top: 1rem; }
 #join-error { color: #ff9a9a; min-height: 1.5rem; }
 #game { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
@@ -37,13 +39,17 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; p
 #skip, #buzz { border-radius: 0; width: 100%; font-size: clamp(2rem, 8vw, 4rem); color: white; }
 #skip { flex: 1; background: #505d73; }
 #buzz { flex: 2; background: #216de0; }
-@media (orientation: landscape) and (max-height: 36rem) { #question-controls { flex-direction: row; } }
+@media (orientation: landscape) and (max-height: 36rem) {
+  #question-controls { flex-direction: row; }
+  :lang(ru) :is(#skip, #buzz) { font-size: clamp(1rem, 4.4vw, 3rem); padding-inline: .2rem; }
+}
 #auction, #final, #secret, #direct, #group { width: min(100%, 34rem); margin: 0 auto; padding: 1rem; overflow-wrap: anywhere; }
 #secret-recipients { display: grid; gap: .65rem; }
 #secret h2, #direct h2, #group h2 { color: #ffdc72; }
 #secret p:empty, #direct p:empty, #group p:empty { display: none; }
 #secret-price { min-width: 0; width: 100%; padding: .7rem; background: #263b5d; color: inherit; font: inherit; border: 1px solid #47618b; border-radius: .75rem; }
 #confirm-secret-price { width: 100%; margin-top: 1rem; }
+#secret-price-controls .stake-row button { padding-inline: .45rem; }
 #secret-clock, #direct-clock, #collection-clock, #direct-delta { color: #ffdc72; font-variant-numeric: tabular-nums; }
 .auction-heading { display: flex; justify-content: space-between; color: #adc5e9; font-weight: 650; }
 #auction-clock { color: #ffdc72; font-variant-numeric: tabular-nums; }

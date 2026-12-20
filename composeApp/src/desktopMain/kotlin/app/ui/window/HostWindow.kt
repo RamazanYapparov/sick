@@ -2,6 +2,9 @@
 
 package app.ui.window
 
+import app.i18n.language
+
+import app.i18n.phaseLabel
 import app.ui.components.AnswerFeedbackOverlay
 import app.ui.components.QuestionBoard
 import app.ui.components.SectionCard
@@ -21,6 +24,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -71,7 +75,7 @@ internal fun HostWindowContent(controller: DesktopSessionController, view: HostV
             ) {
                 // Question board at the top so it's immediately visible
                 view.board?.let { board ->
-                    SectionCard("Question Board") {
+                    SectionCard(language.text("Табло вопросов", "Question Board")) {
                         QuestionBoard(
                             board = board,
                             onQuestionClick = controller::selectQuestion,
@@ -85,9 +89,10 @@ internal fun HostWindowContent(controller: DesktopSessionController, view: HostV
 
                 PhaseControls(controls = view.controls, controller = controller)
 
-                SectionCard("Players") {
+                SectionCard(language.text("Игроки", "Players")) {
                     if (view.players.isEmpty()) {
-                        Text("No players yet. Players join via the buzzer URL.")
+                        Text(language.text("Пока нет игроков. Для подключения откройте ссылку на телефоне.",
+                            "No players yet. Players join via the buzzer URL."))
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             view.players.forEach { player -> key(player.id) {
@@ -106,35 +111,35 @@ internal fun HostWindowContent(controller: DesktopSessionController, view: HostV
                     }
                 }
 
-                SectionCard("Session") {
-                    Text("Pack: ${view.packName}", fontWeight = FontWeight.Bold)
+                SectionCard(language.text("Игра", "Session")) {
+                    Text("${language.text("Пакет", "Pack")}: ${view.packName}", fontWeight = FontWeight.Bold)
                     if (session.loadedPackPath != null) {
                         Text(session.loadedPackPath, fontSize = 12.sp, color = Palette.SecondaryText)
                     }
                     Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = controller::showPackBrowser) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = "Browse", modifier = Modifier.padding(end = 4.dp).size(18.dp))
-                            Text("Browse Packs")
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.padding(end = 4.dp).size(18.dp))
+                            Text(language.text("Пакеты", "Browse Packs"))
                         }
                         Button(onClick = controller::loadPackFromDialog) {
-                            Text("Open File...")
+                            Text(language.text("Открыть файл…", "Open File..."))
                         }
                         Button(onClick = controller::resetGame) {
-                            Text("Create Game")
+                            Text(language.text("Создать игру", "Create Game"))
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text("Phase: ${view.phaseName}")
+                    Text("${language.text("Этап", "Phase")}: ${language.phaseLabel(view.phase, session.settings.playAllThemes)}")
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Buzzer page: ${session.serverUrl}")
+                        Text("${language.text("Для игроков", "Buzzer page")}: ${session.serverUrl}", Modifier.weight(1f, fill = false))
                         val clipboard = LocalClipboardManager.current
                         IconButton(onClick = { clipboard.setText(AnnotatedString(session.serverUrl)) }) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy URL", modifier = Modifier.padding(4.dp))
+                            Icon(Icons.Default.ContentCopy, contentDescription = language.text("Скопировать ссылку", "Copy URL"), modifier = Modifier.padding(4.dp))
                         }
                     }
-                    session.infoMessage?.let { Text(it, color = Palette.Success) }
-                    session.errorMessage?.let { Text(it, color = Palette.Error) }
+                    session.infoMessage?.let { Text(it.text, color = Palette.Success) }
+                    session.errorMessage?.let { Text(it.text, color = Palette.Error) }
                 }
             }
 
@@ -144,7 +149,7 @@ internal fun HostWindowContent(controller: DesktopSessionController, view: HostV
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(view.panelTitle, Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
                             if (inLobby) {
-                                Button(onClick = controller::showGameSettings) { Text("Game Settings") }
+                                Button(onClick = controller::showGameSettings) { Text(language.gameSettings) }
                             }
                         }
                         Box(

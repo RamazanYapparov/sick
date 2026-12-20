@@ -1,5 +1,6 @@
 package app.state
 
+import app.i18n.UiMessage
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,7 +25,7 @@ class AudioPlaybackState {
         private set
     var totalMs: Double by mutableStateOf(0.0)
         private set
-    var errorMessage: String? by mutableStateOf(null)
+    var errorMessage: UiMessage? by mutableStateOf(null)
         private set
 
     fun start(uri: String) {
@@ -47,7 +48,7 @@ class AudioPlaybackState {
         playing = false
     }
 
-    fun fail(message: String) {
+    fun fail(message: UiMessage) {
         errorMessage = message
         playing = false
     }

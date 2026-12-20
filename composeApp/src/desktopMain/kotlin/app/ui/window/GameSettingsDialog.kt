@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import app.i18n.Language
+import app.i18n.language
 import app.ui.theme.Palette
 import com.sick.model.GameSettings
 import com.sick.model.GameTimerSetting
@@ -115,19 +117,25 @@ internal fun GameSettingsDialog(
     val invalid = draft.invalidTimer
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Card(
-            modifier = Modifier.size(width = 560.dp, height = 560.dp),
+            modifier = Modifier.size(width = 620.dp, height = 560.dp),
             backgroundColor = Palette.ThemeSurface,
             shape = RoundedCornerShape(20.dp),
             elevation = 12.dp,
         ) {
             Column(Modifier.fillMaxSize()) {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-                    Text("Game Settings", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    if (!editable) Text("View only. Create a new game to change settings.", color = Palette.InfoText)
+                    Text(language.text("Настройки игры", "Game Settings"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    if (!editable) Text(
+                        language.text(
+                            "Только просмотр. Чтобы изменить настройки, создайте новую игру.",
+                            "View only. Create a new game to change settings.",
+                        ),
+                        color = Palette.InfoText,
+                    )
                 }
                 TabRow(selectedTabIndex = tab, backgroundColor = Palette.AccentBlue, contentColor = Color.White) {
-                    Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Timers") })
-                    Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Final") })
+                    Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(language.text("Таймеры", "Timers")) })
+                    Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(language.text("Финал", "Final")) })
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     Column(
@@ -135,18 +143,21 @@ internal fun GameSettingsDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         if (tab == 0) {
-                            Text("Times are in whole seconds.", color = Palette.InfoText)
-                            for ((title, timers) in timerGroups) {
-                                Text(title, fontWeight = FontWeight.Bold, color = Palette.AccentGold)
-                                for (timer in timers) TimerRow(timer, draft, editable)
+                            Text(language.text("Время указано в целых секундах.", "Times are in whole seconds."), color = Palette.InfoText)
+                            for (group in TimerGroup.entries) {
+                                Text(group.title, fontWeight = FontWeight.Bold, color = Palette.AccentGold)
+                                for (timer in group.timers) TimerRow(timer, draft, editable)
                             }
                             TextButton(onClick = { advanced = !advanced }) {
-                                Text("Advanced", color = Palette.AccentGold)
+                                Text(language.text("Дополнительно", "Advanced"), color = Palette.AccentGold)
                                 Icon(if (advanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                     contentDescription = null, tint = Palette.AccentGold)
                             }
                             if (advanced) {
-                                Text("Set a delay to 0 for an immediate transition.", color = Palette.InfoText)
+                                Text(
+                                    language.text("Укажите 0 для перехода без задержки.", "Set a delay to 0 for an immediate transition."),
+                                    color = Palette.InfoText,
+                                )
                                 for (timer in delays) TimerRow(timer, draft, editable)
                             }
                         } else {
@@ -157,19 +168,31 @@ internal fun GameSettingsDialog(
                 }
                 Divider(color = Palette.DividerColor)
                 if (invalid != null) {
-                    val section = if (invalid in delays) "Timers · Advanced" else "Timers"
-                    Text("$section: ${invalid.label} must be ${invalid.range.first}–${invalid.range.last} seconds.",
-                        modifier = Modifier.padding(start = 20.dp, top = 8.dp), color = Palette.TimerColor)
+                    val section = if (invalid in delays) language.text("Таймеры · Дополнительно", "Timers · Advanced")
+                        else language.text("Таймеры", "Timers")
+                    val range = "${invalid.range.first}–${invalid.range.last}"
+                    Text(
+                        if (language == Language.Russian) "$section: «${invalid.label}» — укажите время в пределах $range с."
+                        else "$section: ${invalid.label} must be $range seconds.",
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
+                        color = Palette.TimerColor,
+                    )
                 }
                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (editable) {
-                        OutlinedButton(onClick = draft::defaults) { Text("Defaults", color = Palette.ThemeOnSurface) }
+                        OutlinedButton(onClick = draft::defaults) {
+                            Text(language.text("По умолчанию", "Defaults"), color = Palette.ThemeOnSurface)
+                        }
                         Spacer(Modifier.weight(1f))
-                        OutlinedButton(onClick = onDismiss) { Text("Cancel", color = Palette.ThemeOnSurface) }
-                        Button(enabled = invalid == null, onClick = { onApply(draft.settings()) }) { Text("Apply") }
+                        OutlinedButton(onClick = onDismiss) {
+                            Text(language.text("Отмена", "Cancel"), color = Palette.ThemeOnSurface)
+                        }
+                        Button(enabled = invalid == null, onClick = { onApply(draft.settings()) }) {
+                            Text(language.text("Применить", "Apply"))
+                        }
                     } else {
                         Spacer(Modifier.weight(1f))
-                        Button(onClick = onDismiss) { Text("Close") }
+                        Button(onClick = onDismiss) { Text(language.text("Закрыть", "Close")) }
                     }
                 }
             }
@@ -177,33 +200,36 @@ internal fun GameSettingsDialog(
     }
 }
 
-private val timerGroups = listOf(
-    "Basic" to listOf(QUESTION, ANSWER),
-    "Special questions" to listOf(AUCTION_BID, SECRET_RECIPIENT, SECRET_PRICE, SOLO_ANSWER),
-    "Group questions" to listOf(GROUP_STAKE, GROUP_ANSWER),
-    "Final" to listOf(FINAL_THEME, FINAL_STAKE, FINAL_ANSWER),
-)
+private enum class TimerGroup(private val ru: String, private val en: String, vararg val timers: GameTimerSetting) {
+    Basic("Основные", "Basic", QUESTION, ANSWER),
+    Special("Особые вопросы", "Special questions", AUCTION_BID, SECRET_RECIPIENT, SECRET_PRICE, SOLO_ANSWER),
+    Group("Вопросы для всех", "Group questions", GROUP_STAKE, GROUP_ANSWER),
+    Final("Финал", "Final", FINAL_THEME, FINAL_STAKE, FINAL_ANSWER);
+
+    val title get() = language.text(ru, en)
+}
+
 private val delays = listOf(ANNOUNCEMENT, QUESTION_OFFSET, AUCTION_WINNER, WRONG_OPTION, SHOW_ANSWER, INTRODUCTION)
 
 private val GameTimerSetting.label: String
     get() = when (this) {
-        QUESTION -> "Time to buzz"
-        ANSWER -> "Answer after buzzing"
-        AUCTION_BID -> "Auction bid"
-        SECRET_RECIPIENT -> "Choose a secret recipient"
-        SECRET_PRICE -> "Choose a secret price"
-        SOLO_ANSWER -> "Individual answer"
-        GROUP_STAKE -> "Group stakes"
-        GROUP_ANSWER -> "Group answers"
-        FINAL_THEME -> "Choose or eliminate a theme"
-        FINAL_STAKE -> "Final stakes"
-        FINAL_ANSWER -> "Final answers"
-        ANNOUNCEMENT -> "Question announcement"
-        QUESTION_OFFSET -> "Delay before the question timer starts"
-        AUCTION_WINNER -> "Auction winner announcement"
-        WRONG_OPTION -> "Show the wrong option"
-        SHOW_ANSWER -> "Show the correct answer"
-        INTRODUCTION -> "Introduce the player before review"
+        QUESTION -> language.text("Время на нажатие кнопки", "Time to buzz")
+        ANSWER -> language.text("Ответ после нажатия кнопки", "Answer after buzzing")
+        AUCTION_BID -> language.text("Ставка на аукционе", "Auction bid")
+        SECRET_RECIPIENT -> language.text("Выбор получателя «Кота в мешке»", "Choose a secret recipient")
+        SECRET_PRICE -> language.text("Выбор стоимости «Кота в мешке»", "Choose a secret price")
+        SOLO_ANSWER -> language.text("Индивидуальный ответ", "Individual answer")
+        GROUP_STAKE -> language.text("Ставки всех игроков", "Group stakes")
+        GROUP_ANSWER -> language.text("Ответы всех игроков", "Group answers")
+        FINAL_THEME -> language.text("Выбор или удаление темы", "Choose or eliminate a theme")
+        FINAL_STAKE -> language.text("Ставки в финале", "Final stakes")
+        FINAL_ANSWER -> language.text("Ответы в финале", "Final answers")
+        ANNOUNCEMENT -> language.text("Объявление вопроса", "Question announcement")
+        QUESTION_OFFSET -> language.text("Задержка перед запуском таймера вопроса", "Delay before the question timer starts")
+        AUCTION_WINNER -> language.text("Объявление победителя аукциона", "Auction winner announcement")
+        WRONG_OPTION -> language.text("Показ неверного варианта", "Show the wrong option")
+        SHOW_ANSWER -> language.text("Показ верного ответа", "Show the correct answer")
+        INTRODUCTION -> language.text("Представление игрока перед проверкой ответа", "Introduce the player before review")
     }
 
 @Composable
@@ -211,17 +237,21 @@ private fun TimerRow(timer: GameTimerSetting, draft: GameSettingsDraft, editable
     val text = draft.seconds(timer)
     val seconds = text.toIntOrNull()
     val range = timer.range
+    val label = timer.label
+    val russian = language == Language.Russian
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(timer.label, Modifier.weight(1f))
+        Text(label, Modifier.weight(1f))
         if (editable) {
             IconButton(enabled = seconds != null && seconds > range.first,
                 onClick = { draft.edit(timer, (text.toInt() - 1).coerceAtMost(range.last).toString()) }) {
-                Icon(Icons.Default.Remove, contentDescription = "Decrease ${timer.label}")
+                Icon(Icons.Default.Remove, contentDescription = if (russian) "Уменьшить время: $label" else "Decrease $label")
             }
             OutlinedTextField(
                 value = text,
                 onValueChange = { draft.edit(timer, it) },
-                modifier = Modifier.width(86.dp).semantics { contentDescription = "${timer.label} in seconds" },
+                modifier = Modifier.width(86.dp).semantics {
+                    contentDescription = if (russian) "$label, в секундах" else "$label in seconds"
+                },
                 textStyle = TextStyle(textAlign = TextAlign.Center),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
@@ -233,10 +263,10 @@ private fun TimerRow(timer: GameTimerSetting, draft: GameSettingsDraft, editable
             )
             IconButton(enabled = seconds != null && seconds < range.last,
                 onClick = { draft.edit(timer, (text.toInt() + 1).toString()) }) {
-                Icon(Icons.Default.Add, contentDescription = "Increase ${timer.label}")
+                Icon(Icons.Default.Add, contentDescription = if (russian) "Увеличить время: $label" else "Increase $label")
             }
         } else {
-            Text("$text s", color = Palette.InfoText)
+            Text(if (russian) "$text с" else "$text s", color = Palette.InfoText)
         }
     }
 }
@@ -245,20 +275,31 @@ private fun TimerRow(timer: GameTimerSetting, draft: GameSettingsDraft, editable
 private fun FinalSettings(draft: GameSettingsDraft, editable: Boolean) {
     val rules = draft.rules
     FinalOption(
-        "Play all final themes",
-        "Choose each next theme directly. When off, eliminate themes until one remains and play only that one.",
+        language.text("Играть все темы финала", "Play all final themes"),
+        language.text(
+            "Игроки выбирают следующую тему. Если отключить, игроки по очереди убирают темы и играют только последнюю оставшуюся.",
+            "Choose each next theme directly. When off, eliminate themes until one remains and play only that one.",
+        ),
         rules.playAllThemes, editable, draft::playAllThemes,
     )
     FinalOption(
-        "Let everyone play in the final",
-        "When off, only players with a positive score can play each question. The final ends if nobody qualifies.",
+        language.text("Разрешить всем играть в финале", "Let everyone play in the final"),
+        language.text(
+            "Если отключить, в каждом вопросе участвуют только игроки с положительным счётом. Если таких нет, финал заканчивается.",
+            "When off, only players with a positive score can play each question. The final ends if nobody qualifies.",
+        ),
         rules.everyonePlays, editable, draft::everyonePlays,
     )
-    val action = if (rules.playAllThemes) "choose" else "eliminate"
     FinalOption(
-        "Let everyone $action themes",
-        if (rules.everyonePlays) "When off, only players with a positive score take turns. If nobody has one, everyone takes turns."
-        else "Only players with a positive score take turns. To include everyone, let everyone play in the final.",
+        if (rules.playAllThemes) language.text("Разрешить всем выбирать темы", "Let everyone choose themes")
+        else language.text("Разрешить всем убирать темы", "Let everyone eliminate themes"),
+        if (rules.everyonePlays) language.text(
+            "Если отключить, ходят только игроки с положительным счётом. Если таких нет, ходят все по очереди.",
+            "When off, only players with a positive score take turns. If nobody has one, everyone takes turns.",
+        ) else language.text(
+            "Ходят только игроки с положительным счётом. Чтобы право хода получили все, разрешите всем играть в финале.",
+            "Only players with a positive score take turns. To include everyone, let everyone play in the final.",
+        ),
         rules.everyoneChooses, editable && rules.everyonePlays, draft::everyoneChooses,
     )
 }

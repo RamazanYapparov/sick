@@ -1,5 +1,6 @@
 package app.session
 
+import app.i18n.language
 import arrow.core.Either
 import arrow.core.left
 import arrow.core.right
@@ -9,6 +10,9 @@ import java.io.FilenameFilter
 import java.nio.file.Path
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
+
+private val pickerTitle get() = language.text("Загрузить пакет SIQ", "Load SIQ pack")
+private val siqFilter get() = language.text("Файлы SIQ (*.siq)", "SIQ files (*.siq)")
 
 private sealed interface PickError {
     data object Cancelled : PickError
@@ -25,7 +29,7 @@ fun pickSiqFile(): Path? {
 }
 
 private fun pickMac(): Path? {
-    val dialog = FileDialog(null as Frame?, "Load SIQ pack", FileDialog.LOAD).apply {
+    val dialog = FileDialog(null as Frame?, pickerTitle, FileDialog.LOAD).apply {
         filenameFilter = FilenameFilter { _, name -> name.endsWith(".siq", ignoreCase = true) }
     }
     dialog.isVisible = true
@@ -38,8 +42,8 @@ private fun pickWindows(): Path? {
     val script = """
         Add-Type -AssemblyName System.Windows.Forms
         ${'$'}d = New-Object System.Windows.Forms.OpenFileDialog
-        ${'$'}d.Filter = 'SIQ files (*.siq)|*.siq'
-        ${'$'}d.Title = 'Load SIQ pack'
+        ${'$'}d.Filter = '$siqFilter|*.siq'
+        ${'$'}d.Title = '$pickerTitle'
         if (${'$'}d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output ${'$'}d.FileName }
     """.trimIndent()
     return try {
@@ -69,7 +73,7 @@ private fun pickLinux(): Path? {
 
 private fun tryKdialog(): Either<PickError, Path> {
     return try {
-        val proc = ProcessBuilder("kdialog", "--getopenfilename", ".", "*.siq")
+        val proc = ProcessBuilder("kdialog", "--title", pickerTitle, "--getopenfilename", ".", siqFilter)
             .redirectErrorStream(false)
             .start()
         val output = proc.inputStream.bufferedReader().readText().trim()
@@ -82,7 +86,7 @@ private fun tryKdialog(): Either<PickError, Path> {
 
 private fun tryZenity(): Either<PickError, Path> {
     return try {
-        val proc = ProcessBuilder("zenity", "--file-selection", "--file-filter=*.siq")
+        val proc = ProcessBuilder("zenity", "--file-selection", "--title=$pickerTitle", "--file-filter=$siqFilter | *.siq")
             .redirectErrorStream(false)
             .start()
         val output = proc.inputStream.bufferedReader().readText().trim()
@@ -95,8 +99,9 @@ private fun tryZenity(): Either<PickError, Path> {
 
 private fun pickSwing(): Path? {
     val chooser = JFileChooser().apply {
-        dialogTitle = "Load SIQ pack"
-        fileFilter = FileNameExtensionFilter("SIQ files (*.siq)", "siq")
+        dialogTitle = pickerTitle
+        approveButtonText = language.text("Открыть", "Open")
+        fileFilter = FileNameExtensionFilter(siqFilter, "siq")
     }
     val result = chooser.showOpenDialog(null)
     if (result != JFileChooser.APPROVE_OPTION) return null

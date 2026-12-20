@@ -1,5 +1,7 @@
 package app.ui.media
 
+import app.i18n.language
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,7 +78,7 @@ fun AudioPlayer(
             mediaPlayer.media().play(normalizedUri)
         } catch (t: Throwable) {
             logger.error(t) { "AudioPlayer: media().play($uri) failed" }
-            playback.fail("Could not start playback: ${t.message}")
+            playback.fail(app.i18n.UiMessage("Не удалось запустить аудио", "Could not start audio playback"))
             onFinished()
         }
 
@@ -101,7 +103,7 @@ fun AudioPlayer(
     )
 
     // Before the effect above publishes `start`, the clip is about to play.
-    AudioProgressBar(normalizedUri, playback, idleLabel = PLAYING_LABEL, modifier)
+    AudioProgressBar(normalizedUri, playback, idleLabel = playingLabel, modifier)
 }
 
 /**
@@ -115,10 +117,10 @@ fun AudioProgress(
     modifier: Modifier = Modifier,
 ) {
     val normalizedUri = remember(uri) { normalizeMediaUri(uri) }
-    AudioProgressBar(normalizedUri, playback, idleLabel = "\u266B  Waiting for the Shared Display...", modifier)
+    AudioProgressBar(normalizedUri, playback, idleLabel = language.text("\u266B  Ожидание общего экрана…", "\u266B  Waiting for the Shared Display..."), modifier)
 }
 
-private const val PLAYING_LABEL = "\u266B  Playing audio..."
+private val playingLabel get() = language.text("\u266B  Идёт воспроизведение…", "\u266B  Playing audio...")
 
 /** [idleLabel] is shown while [playback] does not (yet) belong to [normalizedUri]. */
 @Composable
@@ -147,10 +149,10 @@ private fun AudioProgressBar(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             val label = when {
-                errorMessage != null -> errorMessage
+                errorMessage != null -> errorMessage.text
                 !active -> idleLabel
-                playback.playing -> PLAYING_LABEL
-                else -> "\u266B  Done"
+                playback.playing -> playingLabel
+                else -> language.text("\u266B  Завершено", "\u266B  Done")
             }
             Text(
                 text = label,

@@ -11,6 +11,8 @@ import app.state.ShownItem
 import app.state.TimerView
 import app.ui.media.AudioPlayer
 import app.ui.media.AudioProgress
+import app.ui.media.LocalDisplayMedia
+import app.ui.media.LocalWebDisplay
 import app.ui.media.VideoPlayer
 import app.ui.media.loadBitmap
 import app.ui.media.normalizeMediaUri
@@ -32,6 +34,7 @@ import androidx.compose.material.Card
 import androidx.compose.material.Divider
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -462,7 +465,7 @@ private fun AudioItem(
     paused: Boolean,
     onFinished: () -> Unit,
 ) {
-    if (ownsSound) {
+    if (ownsSound && !LocalWebDisplay.current) {
         AudioPlayer(uri = uri, playback = audioPlayback, paused = paused, onFinished = onFinished)
     } else {
         AudioProgress(uri = uri, playback = audioPlayback)
@@ -472,10 +475,25 @@ private fun AudioItem(
 @Composable
 internal fun ShownImage(shown: ShownItem, bodySize: TextUnit) {
     val item = shown.item as QuestionDisplayItem.Image
-    val bitmap = if (shown.picture != null) shown.picture.bitmap else remember(item) { item.loadBitmap().getOrNull() }
+    val media = LocalDisplayMedia.current
+    val web = LocalWebDisplay.current
+    val bitmap = when {
+        shown.picture != null -> shown.picture.bitmap
+        web -> checkNotNull(media).images[item]
+        else -> {
+            val image = remember(item) { item.loadBitmap().getOrNull() }
+            if (media != null) DisposableEffect(media, item) {
+                media.images[item] = image
+                onDispose { media.images.remove(item) }
+            }
+            image
+        }
+    }
     if (bitmap == null) {
-        if (shown.picture?.loading == true) {
+        if (shown.picture?.loading == true || (web && shown.picture == null && item !in checkNotNull(media).images)) {
             Text(language.loadingImage, color = Color.White, fontSize = bodySize)
+        } else if (web) {
+            Text(language.text("Изображение недоступно", "Image unavailable"), color = Color.Red, fontSize = bodySize)
         } else {
             val message = when (item) {
                 is QuestionDisplayItem.LocalImage -> "${language.text("Изображение не найдено", "Image not found")}: ${item.absolutePath}"

@@ -1,3 +1,4 @@
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -8,6 +9,7 @@ import androidx.compose.ui.window.application
 import app.i18n.Language
 import app.i18n.language
 import app.session.DesktopSessionController
+import app.ui.media.LocalDisplayMedia
 import app.ui.media.VlcSupport
 import java.nio.file.Path
 import java.util.prefs.Preferences
@@ -53,11 +55,13 @@ fun main(args: Array<String>) {
             state = displayState,
             title = language.text("sick — общий экран", "sick - display"),
         ) {
-            SharedDisplayApp(
-                uiState.sharedDisplay,
-                controller.audioPlayback,
-                onMediaEnded = controller::mediaEnded,
-            )
+            CompositionLocalProvider(LocalDisplayMedia provides controller.displayMedia) {
+                SharedDisplayApp(
+                    uiState.sharedDisplay,
+                    controller.audioPlayback,
+                    onMediaEnded = controller::mediaEnded,
+                )
+            }
         }
 
         Window(

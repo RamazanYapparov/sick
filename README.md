@@ -8,7 +8,7 @@ Desktop quiz game host for SIQ question packs, the format made for [SIGame](http
 - `core` - game engine, models, scoring, timer
 - `siq` - SIQ pack extraction and mapping into domain models
 - `siq/xml` - raw XML parsing models
-- `server` - embedded HTTP/WebSocket server for the phone page
+- `server` - embedded HTTP/WebSocket server for phones and additional Shared Displays
 
 ## Requirements
 
@@ -56,6 +56,19 @@ The interface starts in Russian. In the host window, choose **Язык / Languag
 to switch both desktop windows. Each player can choose a language independently
 on their phone. The app and browser remember their choices. Pack content and
 player names stay in the original language.
+
+## Shared Display in a browser
+
+On another computer on the same trusted network, open the **Shared Display**
+link from **Session** in the host window: `http://<host-machine-ip>:8080/display`.
+Double-click for full screen. Both desktop windows stay open. The browser
+shows the board, questions, media, revealed answers and scores without
+joining as a player. Move the pointer and open **Settings → Sound on this device**
+to hear audio clips and video soundtracks. Adjust **Volume** there. Each tab
+starts muted to avoid echoes; the host computer keeps playing as usual.
+
+Anyone who can reach the server can watch without signing in. The page
+reconnects automatically when the host loads a Pack or resets the game.
 
 ## Basic Host Flow
 

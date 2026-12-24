@@ -102,6 +102,8 @@ fun AudioPlayer(
         tag = "AudioPlayer",
     )
 
+    if (playback.playing) LocalDisplayMedia.current?.webAudio?.Relay(normalizedUri, paused, playerRef)
+
     // Before the effect above publishes `start`, the clip is about to play.
     AudioProgressBar(normalizedUri, playback, idleLabel = playingLabel, modifier)
 }

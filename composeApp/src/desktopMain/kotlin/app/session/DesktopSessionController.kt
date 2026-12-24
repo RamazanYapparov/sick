@@ -15,6 +15,8 @@ import app.state.HostSession
 import app.state.audienceViews
 import app.state.hidesQuestionContent
 import app.ui.media.PointImages
+import app.ui.media.SharedDisplayMedia
+import app.ui.window.sharedDisplayFrames
 import com.sick.engine.EngineSnapshot
 import com.sick.engine.EngineTransition
 import com.sick.engine.GameEngine
@@ -80,6 +82,10 @@ class DesktopSessionController(
     val canMoveToTrash: Boolean =
         Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.MOVE_TO_TRASH)
 
+    /** The local Shared Display plays the media. The host and web viewers only mirror it. */
+    val audioPlayback = AudioPlaybackState()
+    internal val displayMedia = SharedDisplayMedia()
+
     private var engine = GameEngine(emptyPack())
     private var pointImages = createPointImages(engine)
     private var server = createServer(engine, pointImages)
@@ -95,9 +101,6 @@ class DesktopSessionController(
 
     var uiState by mutableStateOf(withGameViews(previous = null))
         private set
-
-    /** Progress of the audio played on the Shared Display, mirrored on the host. */
-    val audioPlayback = AudioPlaybackState()
 
     init {
         if (startupArgs.isNotEmpty()) {
@@ -473,7 +476,14 @@ class DesktopSessionController(
     }
 
     private fun createServer(target: GameEngine, images: PointImages) =
-        GameServer(target, port, pointImage = images::png, buzzAllowed = { !target.state.isTimerPaused })
+        GameServer(
+            engine = target,
+            displayFrames = sharedDisplayFrames(displayMedia, audioPlayback) { uiState.sharedDisplay },
+            displayAudio = displayMedia.webAudio.packets,
+            port = port,
+            pointImage = images::png,
+            buzzAllowed = { !target.state.isTimerPaused },
+        )
 
     /** Looked up when the server (re)starts, not on every published state: it walks every network interface. */
     private fun lanUrl() = "http://${resolveLanIp()}:$port"

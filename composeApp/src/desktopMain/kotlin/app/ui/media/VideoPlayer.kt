@@ -106,8 +106,38 @@ private class FrameBuffers {
     }
 }
 
-/** The frame whose pixels the drawn [Bitmap] currently holds. */
-private class InstalledFrame(var frame: VideoFrame? = null)
+/**
+ * Both Shared Display scenes draw on the EDT. The first draw installs the new pixels
+ * and returns the buffer; the second draw reuses the same bitmap, never the buffer.
+ */
+internal class VideoPresentation(val uri: String) {
+    private val buffers = FrameBuffers()
+    private var latest by mutableStateOf<VideoFrame?>(null)
+    private var installed: VideoFrame? = null
+    private val bitmap = Bitmap()
+    private val image = bitmap.asComposeImageBitmap()
+    var hasFrame by mutableStateOf(false)
+        private set
+    var totalMs by mutableStateOf(0.0)
+    var currentMs by mutableStateOf(0.0)
+    var errorMessage by mutableStateOf<app.i18n.UiMessage?>(null)
+
+    fun publish(pixels: IntArray, width: Int, height: Int) {
+        val rgba = buffers.borrow(width * height * 4)
+        argbIntsToRgbaBytes(pixels, rgba, width * height)
+        latest = VideoFrame(width, height, rgba)
+        if (!hasFrame) hasFrame = true
+    }
+
+    fun currentImage(): androidx.compose.ui.graphics.ImageBitmap? {
+        val frame = latest ?: return null
+        if (installed !== frame) {
+            installed = frame
+            installFrame(bitmap, frame, buffers)
+        }
+        return image
+    }
+}
 
 /**
  * Converts ARGB ints (as delivered by vlcj's RenderCallbackAdapter onDisplay)
@@ -179,34 +209,20 @@ fun VideoPlayer(
     muted: Boolean = false,
     onFinished: () -> Unit = {},
 ) {
-    val playerRef = remember { AtomicReference<EmbeddedMediaPlayer?>(null) }
-    // Written by libVLC's video output thread and read in the draw phase only, so a
-    // new frame repaints this node instead of recomposing the panel.
-    val latestFrame = remember { mutableStateOf<VideoFrame?>(null) }
-    // Mirrors "a frame has arrived" for the placeholder text: it changes twice per
-    // clip rather than once per frame.
-    val hasFrame = remember { mutableStateOf(false) }
-    // The one bitmap Compose draws; written only from the draw phase (see below).
-    val frameBitmap = remember { Bitmap() }
-    val frameImage = remember { frameBitmap.asComposeImageBitmap() }
-    val frameBuffers = remember { FrameBuffers() }
-    val installed = remember { InstalledFrame() }
-    var totalMs by remember { mutableStateOf(0.0) }
-    var currentMs by remember { mutableStateOf(0.0) }
-    var errorMessage by remember { mutableStateOf<app.i18n.UiMessage?>(null) }
-
     val normalizedUri = remember(uri) { normalizeMediaUri(uri) }
+    val media = LocalDisplayMedia.current
+    if (LocalWebDisplay.current) {
+        val video = checkNotNull(media).video
+        if (video?.uri == normalizedUri) video.Surface(modifier)
+        return
+    }
+    val playerRef = remember { AtomicReference<EmbeddedMediaPlayer?>(null) }
+    val video = remember(normalizedUri) { VideoPresentation(normalizedUri) }
+    // A finished slot stays on screen. A new listener must not restart its soundtrack.
+    var finished by remember(normalizedUri) { mutableStateOf(false) }
 
     DisposableEffect(normalizedUri) {
-        errorMessage = null
-        latestFrame.value = null
-        hasFrame.value = false
-        // Its pixels are already in the bitmap and its buffer went back to the pool
-        // when it was installed; dropping the reference just stops it being held.
-        installed.frame = null
-        totalMs = 0.0
-        currentMs = 0.0
-
+        media?.video = video
         val factory = VlcSupport.get()
 
         // Size of the frame the callback is currently producing. Set on the video
@@ -229,10 +245,7 @@ fun VideoPlayer(
                     val h = info.height
                     if (w <= 0 || h <= 0 || pixels.size < w * h) return
 
-                    val rgba = frameBuffers.borrow(w * h * 4)
-                    argbIntsToRgbaBytes(pixels, rgba, w * h)
-                    latestFrame.value = VideoFrame(w, h, rgba)
-                    if (!hasFrame.value) hasFrame.value = true
+                    video.publish(pixels, w, h)
                 } catch (t: Throwable) {
                     logger.debug(t) { "VideoPlayer.onDisplay: frame dropped" }
                 }
@@ -267,15 +280,18 @@ fun VideoPlayer(
         mediaPlayer.videoSurface().set(videoSurface)
         playerRef.set(mediaPlayer)
 
-        // --- event listener ---
+        fun finish() {
+            finished = true
+            onFinished()
+        }
         val listener = createMediaListener(
             tag = "VideoPlayer",
             normalizedUri = normalizedUri,
-            onTotalMs = { totalMs = it },
-            onCurrentMs = { currentMs = it },
-            onErrorMsg = { errorMessage = it },
-            onFinished = onFinished,
-            onErrorExtra = { onFinished() },
+            onTotalMs = { video.totalMs = it },
+            onCurrentMs = { video.currentMs = it },
+            onErrorMsg = { video.errorMessage = it },
+            onFinished = ::finish,
+            onErrorExtra = { finish() },
         )
         mediaPlayer.events().addMediaPlayerEventListener(listener)
 
@@ -291,11 +307,12 @@ fun VideoPlayer(
             }
         } catch (t: Throwable) {
             logger.error(t) { "VideoPlayer: media().play($uri) failed" }
-            errorMessage = app.i18n.UiMessage("Не удалось запустить видео", "Could not start video playback")
-            onFinished()
+            video.errorMessage = app.i18n.UiMessage("Не удалось запустить видео", "Could not start video playback")
+            finish()
         }
 
         onDispose {
+            if (media?.video === video) media.video = null
             try {
                 mediaPlayer.events().removeMediaPlayerEventListener(listener)
                 mediaPlayer.controls().stop()
@@ -314,6 +331,12 @@ fun VideoPlayer(
         tag = "VideoPlayer",
     )
 
+    if (!finished) media?.webAudio?.Relay(normalizedUri, paused, playerRef)
+    video.Surface(modifier)
+}
+
+@Composable
+private fun VideoPresentation.Surface(modifier: Modifier) {
     Box(
         modifier = modifier
             .background(Color.Black)
@@ -321,13 +344,9 @@ fun VideoPlayer(
             // repaints this node and leaves composition alone.
             .drawBehind {
                 if (errorMessage != null) return@drawBehind
-                val frame = latestFrame.value ?: return@drawBehind
-                if (installed.frame !== frame) {
-                    installed.frame = frame
-                    installFrame(frameBitmap, frame, frameBuffers)
-                }
-                val width = frame.width
-                val height = frame.height
+                val frameImage = currentImage() ?: return@drawBehind
+                val width = frameImage.width
+                val height = frameImage.height
                 if (width <= 0 || height <= 0 || size.width <= 0f || size.height <= 0f) {
                     return@drawBehind
                 }
@@ -356,7 +375,7 @@ fun VideoPlayer(
                 color = Color.Red,
                 modifier = Modifier.align(Alignment.Center).padding(16.dp),
             )
-            !hasFrame.value -> Text(
+            !hasFrame -> Text(
                 text = language.text("Загрузка…", "Loading…"),
                 color = Color.White,
                 modifier = Modifier.align(Alignment.Center),

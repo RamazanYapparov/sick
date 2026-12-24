@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>sick — общий экран</title>
+  <style>
+    body { margin: 0; background: #0e1a21; color: white; font: 500 1.3rem system-ui, sans-serif; }
+    main { position: fixed; inset: 0; display: grid; place-items: center; background: inherit; }
+    canvas { width: 100%; height: 100%; object-fit: contain; position: absolute; }
+    canvas:not([hidden]) + p { display: none; }
+    p { text-align: center; padding: 1em; }
+    details { position: absolute; top: 12px; right: 12px; font-size: 1rem; border-radius: 14px;
+      background: #162c36; box-shadow: 0 4px 24px #0005; transition: opacity .2s; }
+    details.idle:not([open], :hover, :focus-within) { opacity: 0; }
+    summary { display: flex; align-items: center; gap: 8px; padding: 10px 14px; cursor: pointer; color: #e7c98b; }
+    summary::-webkit-details-marker { display: none; }
+    section { display: grid; gap: 16px; padding: 16px; border-top: 1px solid #ffffff30; }
+    label { display: flex; gap: 10px; align-items: center; cursor: pointer; }
+    input { margin: 0; accent-color: #e7c98b; cursor: pointer; }
+    input[type=checkbox] { width: 1.2rem; height: 1.2rem; }
+    input[type=range] { width: min(38vw, 160px); }
+    [role=alert] { max-width: 16em; color: #ffb1a8; }
+    [role=alert]:empty { display: none; }
+  </style>
+</head>
+<body>
+<main>
+  <canvas width="1280" height="720" hidden></canvas>
+  <p role="status">Подключение…</p>
+  <details>
+    <summary>
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
+        <path d="M2 6h3m5 0h8M2 14h8m5 0h3"/><circle cx="7.5" cy="6" r="2.5"/><circle cx="12.5" cy="14" r="2.5"/>
+      </svg>
+      <span>Настройки</span>
+    </summary>
+    <section>
+      <label><input id="sound" type="checkbox"><span>Звук на этом устройстве</span></label>
+      <label><span>Громкость</span><input id="volume" type="range" min="0" max="100" value="80"></label>
+      <div role="alert"></div>
+    </section>
+  </details>
+</main>
+<script>
+  const russian = navigator.language.startsWith('ru');
+  const screen = document.querySelector('main');
+  const canvas = document.querySelector('canvas');
+  const statusLine = document.querySelector('p');
+  const context = canvas.getContext('2d', { alpha: false });
+  const settings = document.querySelector('details');
+  const sound = document.querySelector('#sound');
+  const volume = document.querySelector('#volume');
+  const problem = document.querySelector('[role=alert]');
+  const endpoint = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/display`;
+  if (!russian) {
+    document.documentElement.lang = 'en';
+    document.title = 'sick — Shared Display';
+    statusLine.textContent = 'Connecting…';
+    settings.querySelector('summary span').textContent = 'Settings';
+    sound.nextElementSibling.textContent = 'Sound on this device';
+    volume.previousElementSibling.textContent = 'Volume';
+  }
+  canvas.setAttribute('aria-label', document.title);
+  if (document.fullscreenEnabled) {
+    canvas.ondblclick = () => document.fullscreenElement ? document.exitFullscreen() : screen.requestFullscreen();
+  }
+
+  let hideTimer;
+  function showSettings() {
+    settings.classList.remove('idle');
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => settings.classList.add('idle'), 3000);
+  }
+  showSettings();
+  screen.onpointermove = showSettings;
+  screen.onpointerdown = event => {
+    showSettings();
+    if (!settings.contains(event.target)) settings.open = false;
+  };
+  document.onkeydown = event => {
+    if (event.key === 'Escape') settings.open = false;
+  };
+
+  let audio, gain, audioSocket, audioRetry, nextTime = 0;
+  function resetSound() {
+    gain?.disconnect();
+    gain = null;
+    nextTime = 0;
+  }
+
+  function playBlock(bytes) {
+    if (!bytes.byteLength) return resetSound();
+    if (audio.state !== 'running') return;
+    // Keep a small jitter buffer, but never play a backlog after a network stall.
+    const now = audio.currentTime;
+    if (nextTime > now + 0.3) resetSound();
+    if (!gain) {
+      gain = audio.createGain();
+      gain.gain.value = volume.valueAsNumber / 100;
+      gain.connect(audio.destination);
+    }
+    const pcm = new DataView(bytes);
+    const block = audio.createBuffer(2, bytes.byteLength / 4, 48000);
+    for (let channel = 0; channel < 2; channel++) {
+      const samples = block.getChannelData(channel);
+      for (let i = 0; i < samples.length; i++) {
+        samples[i] = pcm.getInt16(i * 4 + channel * 2, true) / 32768;
+      }
+    }
+    const source = audio.createBufferSource();
+    source.buffer = block;
+    source.connect(gain);
+    if (nextTime <= now) nextTime = now + 0.06;
+    source.start(nextTime);
+    nextTime += block.duration;
+  }
+
+  function disconnectSound() {
+    clearTimeout(audioRetry);
+    audioSocket?.close();
+    audioSocket = null;
+    resetSound();
+  }
+
+  function connectSound() {
+    if (!sound.checked || canvas.hidden || audioSocket || audio?.state !== 'running') return;
+    const socket = audioSocket = new WebSocket(`${endpoint}/audio`);
+    socket.binaryType = 'arraybuffer';
+    socket.onmessage = event => {
+      if (socket === audioSocket) playBlock(event.data);
+    };
+    socket.onclose = () => {
+      if (socket !== audioSocket) return;
+      audioSocket = null;
+      resetSound();
+      audioRetry = setTimeout(connectSound, 1000);
+    };
+  }
+
+  // Create and unlock Web Audio from a user gesture, including on plain HTTP over LAN.
+  sound.onchange = async () => {
+    problem.textContent = '';
+    if (!sound.checked) {
+      disconnectSound();
+      await audio?.close();
+      return;
+    }
+    try {
+      audio = new AudioContext();
+      await audio.resume();
+      connectSound();
+    } catch {
+      sound.checked = false;
+      problem.textContent = russian ? 'Не удалось включить звук.' : 'Could not enable sound.';
+    }
+  };
+  volume.oninput = () => {
+    if (gain) gain.gain.value = volume.valueAsNumber / 100;
+  };
+
+  let retry = 250;
+  function connect() {
+    const socket = new WebSocket(`${endpoint}/ws`);
+    let pending;
+    let drawing = false;
+    socket.onmessage = async event => {
+      pending = event.data;
+      if (drawing) return;
+      drawing = true;
+      try {
+        while (pending) {
+          const jpeg = pending;
+          pending = null;
+          const image = await createImageBitmap(jpeg);
+          if (socket.readyState === WebSocket.OPEN) {
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
+            if (canvas.hidden) {
+              canvas.hidden = false;
+              connectSound();
+            }
+            retry = 250;
+          }
+          image.close();
+        }
+      } catch {
+        socket.close();
+      } finally {
+        drawing = false;
+      }
+    };
+    socket.onclose = () => {
+      pending = null;
+      canvas.hidden = true;
+      disconnectSound();
+      statusLine.textContent = russian ? 'Связь потеряна. Переподключение…' : 'Connection lost. Reconnecting…';
+      setTimeout(connect, retry);
+      retry = Math.min(5000, retry * 2);
+    };
+  }
+  connect();
+</script>
+</body>
+</html>

@@ -60,6 +60,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
+private fun SessionLink(label: String, url: String) {
+    val clipboard = LocalClipboardManager.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("$label: $url", Modifier.weight(1f, fill = false))
+        IconButton(onClick = { clipboard.setText(AnnotatedString(url)) }) {
+            Icon(Icons.Default.ContentCopy, contentDescription = language.text("Скопировать ссылку", "Copy URL") + ": $label",
+                modifier = Modifier.padding(4.dp))
+        }
+    }
+}
+
+@Composable
 internal fun HostWindowContent(controller: DesktopSessionController, view: HostView, session: HostSession) {
     val scoreDrafts = remember { mutableStateMapOf<String, String>() }
     val inLobby = view.controls is HostControls.Lobby
@@ -131,13 +143,8 @@ internal fun HostWindowContent(controller: DesktopSessionController, view: HostV
                     }
                     Spacer(Modifier.height(8.dp))
                     Text("${language.text("Этап", "Phase")}: ${language.phaseLabel(view.phase, session.settings.playAllThemes)}")
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${language.text("Для игроков", "Buzzer page")}: ${session.serverUrl}", Modifier.weight(1f, fill = false))
-                        val clipboard = LocalClipboardManager.current
-                        IconButton(onClick = { clipboard.setText(AnnotatedString(session.serverUrl)) }) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = language.text("Скопировать ссылку", "Copy URL"), modifier = Modifier.padding(4.dp))
-                        }
-                    }
+                    SessionLink(language.text("Для игроков", "Buzzer page"), session.serverUrl)
+                    SessionLink(language.text("Общий экран", "Shared Display"), "${session.serverUrl}/display")
                     session.infoMessage?.let { Text(it.text, color = Palette.Success) }
                     session.errorMessage?.let { Text(it.text, color = Palette.Error) }
                 }

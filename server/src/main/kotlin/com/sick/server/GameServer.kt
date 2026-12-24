@@ -6,15 +6,19 @@ import com.sick.server.routes.installPointImageRoute
 import com.sick.server.routes.installBuzzRoute
 import com.sick.server.routes.installJoinRoute
 import com.sick.server.routes.installPageRoute
+import com.sick.server.routes.installSharedDisplayRoute
 import com.sick.server.routes.installSkipRoute
 import com.sick.server.routes.installPhoneSocketRoute
 import com.sick.server.phone.PhoneConnections
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.embeddedServer
+import kotlinx.coroutines.flow.Flow
 
 class GameServer(
     private val engine: GameEngine,
+    private val displayFrames: Flow<ByteArray>,
+    private val displayAudio: Flow<ByteArray>,
     val port: Int = 8080,
     private val pointImage: (Content.Media) -> ByteArray? = { null },
     private val buzzAllowed: () -> Boolean = { true },
@@ -33,6 +37,7 @@ class GameServer(
             installPhoneSocketRoute(engine, connections, buzzAllowed)
             installPointImageRoute(connections, pointImage)
             installPageRoute()
+            installSharedDisplayRoute(displayFrames, displayAudio)
             installBuzzRoute(engine, buzzAllowed)
             installSkipRoute(engine, buzzAllowed)
             installJoinRoute(engine)
